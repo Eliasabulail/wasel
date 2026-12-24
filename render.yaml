@@ -1,0 +1,31 @@
+# Render Blueprint - Wasel delivery tracking API (NestJS), free plan.
+# Deploy: Render Dashboard -> New -> Blueprint -> connect the repo.
+# Full walkthrough + warnings: DEPLOY.md
+services:
+  - type: web
+    name: wasel-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: >-
+      npm install -g pnpm@9.15.0 &&
+      pnpm install --frozen-lockfile --prod=false &&
+      pnpm --filter @wasel/shared build &&
+      pnpm --filter @wasel/api build
+    startCommand: node apps/api/dist/main.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Exact Vercel web origin, e.g. https://wasel.vercel.app (no trailing slash).
+      - key: WEB_ORIGIN
+        sync: false
+      # Next layer (Supabase) - leave blank until wired.
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false

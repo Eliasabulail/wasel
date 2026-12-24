@@ -1,0 +1,1 @@
+{"buildCommand":"cd ../.. && pnpm --filter @wasel/shared build && pnpm --filter @wasel/web build","framework":"nextjs","installCommand":"cd ../.. && pnpm install --frozen-lockfile"}
