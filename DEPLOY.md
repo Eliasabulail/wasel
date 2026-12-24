@@ -1,7 +1,7 @@
-# Deploying Wasel واصل (not deployed yet)
+# Deploying Wasel واصل (deployed 24 Dec 2026)
 
 Same pattern as Souqly/ToyMarket: web on Vercel, API on Render.
-**Nothing has been deployed and no GitHub repo exists yet — that is Elias's call.**
+**Live (private test):** web https://wasel-sage.vercel.app · API https://wasel-api-9ozs.onrender.com · repo https://github.com/Eliasabulail/wasel (public, demo passwords visible — do not share the live URL publicly).
 
 ## API on Render
 
