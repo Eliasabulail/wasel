@@ -26,20 +26,10 @@ export interface WebhookDelivery { id: string; tenantId: string; merchantId: str
 export interface NotificationLog { id: string; tenantId: string; shipmentId: string; channel: "in_app" | "email_stub" | "push_stub"; message: string; createdAt: string }
 export interface InternalShipment extends Shipment { proofCode: string; settled: boolean; idempotencyKey?: string }
 
-/** Repository interface: swap InMemoryRepository for a Supabase/Postgres
- *  implementation (Drizzle) without touching controllers or domain logic.
- *  Every record carries tenantId; the service layer filters by it always. */
-export interface Repository {
-  tenants: Map<string, Tenant>; users: Map<string, User>; merchants: Map<string, Merchant>;
-  shipments: Map<string, InternalShipment>; events: ShipmentEvent[];
-  priceRules: PriceRule[]; collections: CashCollection[]; handovers: Handover[];
-  settlements: Settlement[]; apiKeys: ApiKey[]; webhooks: Webhook[];
-  webhookDeliveries: WebhookDelivery[]; notifications: NotificationLog[];
-  tokens: Map<string, string>; processedClientEvents: Set<string>;
-  syncConflicts: { id: string; tenantId: string; shipmentId: string; clientEventId: string; detail: string; createdAt: string }[];
-  changeTimeRequests: { id: string; tenantId: string; shipmentId: string; note: string; createdAt: string }[];
-  audit: { id: string; tenantId: string; actor: string; action: string; record: string; createdAt: string }[];
-}
+export interface Proof { id: string; tenantId: string; shipmentId: string; type: "photo" | "signature" | "code"; filePath?: string; signatureData?: string; codeVerified?: boolean; actorId: string; createdAt: string }
+export interface SyncConflict { id: string; tenantId: string; shipmentId: string; clientEventId: string; detail: string; createdAt: string }
+export interface ChangeTimeRequest { id: string; tenantId: string; shipmentId: string; note: string; createdAt: string }
+export interface AuditEntry { id: string; tenantId: string; actor: string; action: string; record: string; createdAt: string }
 
 export function calculateFee(rules: PriceRule[], tenantId: string, zone: string, serviceType: ServiceType, weightKg: number, currency: Currency): number {
   const rule = rules.find((r) => r.tenantId === tenantId && r.zone === zone && r.serviceType === serviceType && r.currency === currency)

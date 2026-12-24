@@ -14,6 +14,15 @@ pnpm install
 pnpm dev          # API on :4000, web on :3000
 ```
 
+Without `DATABASE_URL` the API runs on the seeded in-memory demo repository
+(data resets on restart). With `DATABASE_URL` set it uses Postgres (Supabase)
+through Drizzle: on boot it applies pending SQL migrations from
+`apps/api/db/migrations/` (idempotent, tracked in `schema_migrations`) and
+seeds the same demo data only if the `tenants` table is empty, so pointing
+it at a fresh Supabase project just works and restarts never duplicate rows.
+`GET /health` reports which storage is active (`in-memory demo` or
+`postgres (Supabase)`). See DEPLOY.md for provisioning.
+
 Open http://localhost:3000 and pick a demo role (all passwords `demo1234`):
 
 | Role | Email |
@@ -68,10 +77,16 @@ pnpm build
 
 ## What's stubbed (honest list — next layers)
 
-- **Database**: in-memory repository behind an interface
-  (`apps/api/src/domain.ts` `Repository`, seed in `store.ts`). Data resets on
-  API restart. Next layer: Supabase Postgres + Drizzle migrations + RLS,
-  Supabase Auth replacing demo login, Storage for proof photos.
+- **Database**: Postgres layer built (Drizzle schema in
+  `apps/api/src/db/schema.ts`, versioned SQL migrations + row-level security
+  in `apps/api/db/migrations/`, `PostgresRepository` env-gated by
+  `DATABASE_URL`; in-memory demo stays the default when unset). Every
+  business table carries `tenant_id`; each repository call runs in a
+  transaction that sets `app.tenant_id` and, when permitted,
+  `SET LOCAL ROLE wasel_app` so the RLS policies actually apply (the API
+  logs at boot whether RLS is active or bypassed by the owner connection).
+  Still demo auth (hashed passwords + hashed session tokens in the database);
+  Supabase Auth and Storage for proof photos are later layers.
 - **Email/push/SMS**: logged as `email_stub` / `push_stub` notification
   entries, not sent. iPhone web push needs home-screen install.
 - **Billing**: `POST /v1/billing/webhook` returns a stub response; Lahza
@@ -86,7 +101,7 @@ pnpm build
 
 ```
 apps/web        Next.js + React + TypeScript + Tailwind PWA
-apps/api        NestJS REST API (/v1, Swagger at /docs)
+apps/api        NestJS REST API (/v1, Swagger at /docs); db/migrations = SQL migrations
 packages/shared Types, money, lifecycle transition table
 screenshots/    Mobile (390px) screenshots of the signature screens
 ```

@@ -1,18 +1,32 @@
 import { randomBytes } from "crypto";
 import { Currency, ServiceType, ShipmentStatus } from "@wasel/shared";
 import {
-  InternalShipment, Repository, sha256, uid,
+  ApiKey, AuditEntry, CashCollection, ChangeTimeRequest, Handover,
+  InternalShipment, Merchant, NotificationLog, PriceRule, Proof, Settlement,
+  SyncConflict, Tenant, User, Webhook, WebhookDelivery, sha256, uid,
 } from "./domain";
+
+/** Raw in-memory state. Also the seed source for Postgres: on first boot
+ *  against an empty database these exact rows are inserted (see db/migrate). */
+export interface InMemoryState {
+  tenants: Map<string, Tenant>; users: Map<string, User>; merchants: Map<string, Merchant>;
+  shipments: Map<string, InternalShipment>; events: import("@wasel/shared").ShipmentEvent[];
+  priceRules: PriceRule[]; collections: CashCollection[]; handovers: Handover[];
+  settlements: Settlement[]; apiKeys: ApiKey[]; webhooks: Webhook[];
+  webhookDeliveries: WebhookDelivery[]; notifications: NotificationLog[]; proofs: Proof[];
+  tokens: Map<string, string>; processedClientEvents: Set<string>;
+  syncConflicts: SyncConflict[]; changeTimeRequests: ChangeTimeRequest[]; audit: AuditEntry[];
+}
 
 const now = () => new Date().toISOString();
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 export const DEMO_PASSWORD = "demo1234";
 
-export function createSeededRepository(): Repository {
-  const repo: Repository = {
+export function createSeedState(): InMemoryState {
+  const repo: InMemoryState = {
     tenants: new Map(), users: new Map(), merchants: new Map(), shipments: new Map(),
     events: [], priceRules: [], collections: [], handovers: [], settlements: [],
-    apiKeys: [], webhooks: [], webhookDeliveries: [], notifications: [],
+    apiKeys: [], webhooks: [], webhookDeliveries: [], notifications: [], proofs: [],
     tokens: new Map(), processedClientEvents: new Set(), syncConflicts: [],
     changeTimeRequests: [], audit: [],
   };
@@ -56,6 +70,7 @@ export function createSeededRepository(): Repository {
   let seq = 10440;
   const add = (partial: Partial<InternalShipment> & { recipientName: string; status: ShipmentStatus }): InternalShipment => {
     seq += 1;
+    if (seq === 10481) seq += 1; // reserved for Omar S. below (unique tracking numbers)
     const s: InternalShipment = {
       id: uid("shp"), tenantId: "t1", merchantId: "m-souqly", merchantName: "Souqly",
       trackingNumber: `TRK-${seq}`, trackingToken: randomBytes(18).toString("hex"),
@@ -72,6 +87,10 @@ export function createSeededRepository(): Repository {
     );
     if (s.status === "delivered" && s.codMinor > 0) {
       s.collectedMinor = s.codMinor; s.collectedCurrency = s.currency; s.proofType = "code";
+      repo.proofs.push({
+        id: uid("prf"), tenantId: s.tenantId, shipmentId: s.id, type: "code",
+        codeVerified: true, actorId: s.driverId ?? "u-yousef", createdAt: hoursAgo(3),
+      });
       repo.collections.push({
         id: uid("col"), tenantId: s.tenantId, shipmentId: s.id, driverId: s.driverId ?? "u-yousef",
         amountMinor: s.codMinor, currency: s.currency, expectedMinor: s.codMinor,

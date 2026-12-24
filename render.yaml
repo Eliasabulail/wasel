@@ -22,7 +22,8 @@ services:
       # Exact Vercel web origin, e.g. https://wasel.vercel.app (no trailing slash).
       - key: WEB_ORIGIN
         sync: false
-      # Next layer (Supabase) - leave blank until wired.
+      # Supabase Postgres: set DATABASE_URL to the transaction-pooler
+      # connection string (see DEPLOY.md). Blank = in-memory demo.
       - key: DATABASE_URL
         sync: false
       - key: SUPABASE_URL
