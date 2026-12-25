@@ -5,14 +5,24 @@ import { useUi } from "@/stores/ui";
 
 export default function LoginPage() {
   const lang = useUi((s) => s.lang);
+  const user = useUi((s) => s.user);
   return (
     <Shell>
       <div className="mx-auto max-w-md">
-        <div className="rounded-[2rem] bg-navy p-6 text-white">
-          <p className="text-3xl font-black">Wasel <span className="text-lime2">واصل</span></p>
-          <p className="mt-1 text-white/70">{t(lang, "login")}</p>
+        <div className="overflow-hidden rounded-[2rem] bg-navy p-6 text-white shadow-card">
+          <p className="flex items-center gap-3">
+            <span aria-hidden className="grid h-12 w-12 place-items-center rounded-2xl bg-lime2 text-xl font-black text-navy">و</span>
+            <span className="text-3xl font-black tracking-tight">Wasel <span className="text-coral">واصل</span></span>
+          </p>
+          <svg viewBox="0 0 320 70" className="mt-4 w-full" style={{ direction: "ltr" }} aria-hidden>
+            <path d="M10 55 C 90 10, 170 65, 250 30 S 300 18, 310 22" fill="none" stroke="#b8e62e" strokeWidth="3" strokeDasharray="0.1 9" strokeLinecap="round" />
+            <circle cx="10" cy="55" r="6" fill="#ff6b4a" />
+            <rect x="228" y="16" width="32" height="24" rx="6" fill="#b8e62e" transform="rotate(-8 244 28)" />
+            <circle cx="310" cy="22" r="8" fill="#fff" />
+          </svg>
+          <p className="mt-2 font-semibold text-white/70">{t(lang, "login")}</p>
         </div>
-        <div className="card mt-3"><RoleSwitcher /></div>
+        {user && <div className="card mt-3"><RoleSwitcher /></div>}
       </div>
     </Shell>
   );

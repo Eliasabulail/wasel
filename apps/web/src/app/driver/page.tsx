@@ -6,6 +6,7 @@ import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { isOffline, useUi, type QueuedAction } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
+import { ArrowIcon, NavIcon, PhoneIcon, ScanIcon } from "@/components/icons";
 
 interface Stops { driver: string; stops: Shipment[]; cashHeld: Record<string, number> }
 
@@ -13,13 +14,15 @@ function RouteMap({ stops, current }: { stops: Shipment[]; current: number }) {
   const pts = stops.slice(0, 6).map((_, i) => [40 + i * 52, 230 - i * 38] as const);
   return (
     <svg viewBox="0 0 360 280" className="h-64 w-full" style={{ direction: "ltr" }} aria-hidden>
-      <rect width="360" height="280" fill="#141433" />
-      {[60, 140, 230].map((y) => <line key={y} x1="0" y1={y} x2="360" y2={y - 40} stroke="#26265c" strokeWidth="10" />)}
-      {[80, 190, 300].map((x) => <line key={x} x1={x} y1="0" x2={x - 30} y2="280" stroke="#26265c" strokeWidth="10" />)}
-      <polyline points={pts.map((p) => p.join(",")).join(" ")} fill="none" stroke="#b8e62e" strokeWidth="3" strokeDasharray="1 9" strokeLinecap="round" />
+      <rect width="360" height="280" fill="#e9e7f5" />
+      {[46, 128, 212].map((y) => <line key={y} x1="0" y1={y} x2="360" y2={y - 34} stroke="#ffffff" strokeWidth="14" />)}
+      {[70, 180, 292].map((x) => <line key={x} x1={x} y1="0" x2={x - 26} y2="280" stroke="#ffffff" strokeWidth="14" />)}
+      {[88, 170, 252].map((y) => <line key={y} x1="0" y1={y} x2="360" y2={y - 20} stroke="#dcd8ef" strokeWidth="5" />)}
+      <polyline points={pts.map((p) => p.join(",")).join(" ")} fill="none" stroke="#141433" strokeWidth="3.5" strokeDasharray="0.1 10" strokeLinecap="round" />
       {pts.map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r={i === current ? 11 : 6}
-          fill={i === current ? "#ff6b4a" : i < current ? "#b8e62e" : "#fff"} />
+        <circle key={i} cx={x} cy={y} r={i === current ? 11 : 6.5}
+          fill={i === current ? "#ff6b4a" : i < current ? "#b8e62e" : "#fff"}
+          stroke="#141433" strokeWidth={i === current ? 0 : 2.5} />
       ))}
     </svg>
   );
@@ -33,7 +36,7 @@ function SignaturePad({ onChange }: { onChange: (data: string) => void }) {
     return [(e.clientX - r.left) * (ref.current!.width / r.width), (e.clientY - r.top) * (ref.current!.height / r.height)] as const;
   }
   return (
-    <canvas ref={ref} width={600} height={220} className="w-full touch-none rounded-2xl border-2 border-dashed border-navy/20 bg-white"
+    <canvas ref={ref} width={600} height={220} className="w-full touch-none rounded-2xl border-2 border-dashed border-navy/25 bg-white"
       onPointerDown={(e) => { drawing.current = true; const [x, y] = pos(e); const c = ref.current!.getContext("2d")!; c.beginPath(); c.moveTo(x, y); }}
       onPointerMove={(e) => { if (!drawing.current) return; const [x, y] = pos(e); const c = ref.current!.getContext("2d")!; c.lineWidth = 4; c.lineCap = "round"; c.strokeStyle = "#141433"; c.lineTo(x, y); c.stroke(); }}
       onPointerUp={() => { drawing.current = false; onChange(ref.current!.toDataURL()); }} />
@@ -93,14 +96,17 @@ export default function DriverPage() {
   return (
     <Shell>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="whitespace-nowrap text-xl font-black">{t(lang, "todayStops")} · {stops.data?.driver}</h1>
+        <span>
+          <h1 className="whitespace-nowrap text-xl font-black tracking-tight">{t(lang, "todayStops")}</h1>
+          <span className="block text-sm text-navy/50">{stops.data?.driver}{list.length ? ` · ${list.length} ${t(lang, "stops")}` : ""}</span>
+        </span>
         <span className="flex-1" />
         <button className="pill" onClick={() => setOffline(!simulateOffline)}>
           {simulateOffline ? t(lang, "goOnline") : t(lang, "goOffline")}
         </button>
         {queue.length > 0 && !offline && <button className="btn-lime !py-2" onClick={() => sync.mutate()}>{t(lang, "syncNow")} ({queue.length})</button>}
       </div>
-      {msg && <p className="mb-2 rounded-2xl bg-lime2/30 px-4 py-2 text-sm font-semibold">{msg}</p>}
+      {msg && <p className="msg-ok" role="status">{msg}</p>}
       {queue.length > 0 && (
         <div className="card mb-3 border-2 border-coral !p-3 text-sm">
           <b>{queue.length} {t(lang, "queued")}:</b> {queue.map((q) => q.label).join(" · ")}
@@ -111,11 +117,11 @@ export default function DriverPage() {
         <section className="overflow-hidden rounded-[2rem] bg-white shadow-card">
           <div className="relative">
             <RouteMap stops={list} current={Math.min(index, 5)} />
-            <p className="absolute start-4 top-4 font-black text-white">
+            <p className="absolute start-4 top-4 rounded-full bg-navy px-3.5 py-1.5 text-sm font-black text-white shadow-card">
               {t(lang, "stop")} {Math.min(index + 1, list.length)} {t(lang, "of")} {list.length}
             </p>
             {offline && (
-              <span className="absolute end-4 top-4 rounded-full bg-coral px-3 py-1 text-xs font-bold text-white">
+              <span className="absolute end-4 top-4 rounded-full bg-coral px-3.5 py-1.5 text-xs font-black text-white shadow-card">
                 {t(lang, "offline")} · {queue.length} {t(lang, "queued")}
               </span>
             )}
@@ -123,37 +129,37 @@ export default function DriverPage() {
           <div className="p-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-2xl font-black">{current.recipientName}</h2>
+                <h2 className="text-2xl font-black tracking-tight">{current.recipientName}</h2>
                 <p className="text-navy/60">{current.area}, {current.landmark} · {current.city}</p>
                 <p className="mt-1 flex gap-2 text-sm"><b>{current.trackingNumber}</b><StatusPill status={current.status} /></p>
               </div>
               {current.codMinor > 0 && <p className="whitespace-nowrap text-xl font-black">{formatMoney(current.codMinor, current.currency, lang)}</p>}
             </div>
             <div className="mt-4 grid grid-cols-3 gap-2">
-              <a className="pill text-center" href={`tel:${current.recipientPhone}`}>{t(lang, "call")}</a>
+              <a className="pill text-center" href={`tel:${current.recipientPhone}`}><PhoneIcon className="h-4 w-4" />{t(lang, "call")}</a>
               <a className="pill text-center" target="_blank" rel="noreferrer"
                 href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${current.area} ${current.city} Palestine`)}`}>
-                {t(lang, "navigate")}
+                <NavIcon className="h-4 w-4" />{t(lang, "navigate")}
               </a>
-              <button className="pill !bg-coral-light" onClick={() => setSheet("fail")}>{t(lang, "failed")}</button>
+              <button className="pill !bg-coral-light font-bold !text-[#9a2f14]" onClick={() => setSheet("fail")}>{t(lang, "failed")}</button>
             </div>
 
             {current.status === "assigned" && (
               <button className="btn-lime mt-3 w-full" onClick={() => act({ shipmentId: current.id, to: "picked_up", baseVersion: current.version, label: `${current.trackingNumber} picked up` })}>
-                {t(lang, "pickedUp")} →
+                {t(lang, "pickedUp")} <ArrowIcon />
               </button>
             )}
             {(current.status === "picked_up" || current.status === "at_hub" || current.status === "failed_attempt") && (
               <button className="btn-lime mt-3 w-full" onClick={() => act({ shipmentId: current.id, to: "out_for_delivery", baseVersion: current.version, label: `${current.trackingNumber} out` })}>
-                {t(lang, "onTheWay")} →
+                {t(lang, "onTheWay")} <ArrowIcon />
               </button>
             )}
             {current.status === "out_for_delivery" && (
-              <button className="btn-lime mt-3 w-full text-lg" onClick={() => { setCollected(String(current.codMinor / 100)); setSheet("deliver"); }}>
-                {t(lang, "scanDeliver")} →
+              <button className="btn-lime mt-3 w-full !py-4 text-lg" onClick={() => { setCollected(String(current.codMinor / 100)); setSheet("deliver"); }}>
+                <ScanIcon /> {t(lang, "scanDeliver")} <ArrowIcon />
               </button>
             )}
-            <button className="pill mt-3 w-full" onClick={() => setSheet("scan")}>Scan / enter tracking code</button>
+            <button className="pill mt-3 w-full" onClick={() => setSheet("scan")}><ScanIcon className="h-4 w-4" />Scan / enter tracking code</button>
 
             {sheet === "scan" && (
               <div className="mt-3 flex gap-2">
@@ -205,9 +211,9 @@ export default function DriverPage() {
             )}
 
             <div className="mt-5 flex items-center justify-between border-t border-navy/10 pt-3 text-sm">
-              <button className="font-bold disabled:opacity-30" disabled={index === 0} onClick={() => setIndex(index - 1)}>‹ Prev</button>
+              <button className="pill !min-h-[44px] disabled:opacity-30" disabled={index === 0} onClick={() => setIndex(index - 1)}><ArrowIcon className="h-3.5 w-3.5 rotate-180 rtl:rotate-0" />Prev</button>
               <span className="text-navy/60">{next && next.id !== current.id ? `${t(lang, "next")}: ${next.recipientName}, ${next.city}` : ""}</span>
-              <button className="font-bold disabled:opacity-30" disabled={index >= list.length - 1} onClick={() => setIndex(index + 1)}>Next ›</button>
+              <button className="pill !min-h-[44px] disabled:opacity-30" disabled={index >= list.length - 1} onClick={() => setIndex(index + 1)}>Next<ArrowIcon className="h-3.5 w-3.5" /></button>
             </div>
             <p className="mt-2 text-end text-sm font-bold">
               {t(lang, "cashHeld")} {Object.entries(stops.data?.cashHeld ?? {}).map(([c, v]) => formatMoney(v, c as never, lang)).join(" · ") || "₪ 0"}
@@ -219,7 +225,7 @@ export default function DriverPage() {
       <div className="mt-4 space-y-2">
         {list.map((s, i) => (
           <button key={s.id} onClick={() => setIndex(i)} className={`card flex w-full items-center gap-3 text-start !p-3 ${i === index ? "border-2 border-lime2" : ""}`}>
-            <b className="w-6">{i + 1}</b>
+            <span aria-hidden className={`grid h-9 w-9 shrink-0 place-items-center rounded-full font-black ${i === index ? "bg-lime2 text-navy" : "bg-lav text-navy/60"}`}>{i + 1}</span>
             <span className="flex-1"><b>{s.recipientName}</b><span className="block text-sm text-navy/50">{s.trackingNumber} · {s.city}</span></span>
             <StatusPill status={s.status} />
           </button>

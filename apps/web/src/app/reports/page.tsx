@@ -6,6 +6,7 @@ import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { RoleSwitcher, Shell } from "@/components/Shell";
+import { ChartIcon } from "@/components/icons";
 
 interface Reports {
   successRate: number; delivered: number; failed: number;
@@ -32,28 +33,28 @@ export default function ReportsPage() {
 
   return (
     <Shell>
-      <h1 className="mb-3 text-2xl font-black">{t(lang, "more")} · {t(lang, "reports")}</h1>
+      <h1 className="page-title flex items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-lime2"><ChartIcon /></span>{t(lang, "more")} · {t(lang, "reports")}</h1>
       <div className="card mb-3"><RoleSwitcher /></div>
-      {msg && <p className="mb-3 rounded-2xl bg-lime2/30 px-4 py-2 text-sm font-semibold">{msg}</p>}
+      {msg && <p className="msg-ok" role="status">{msg}</p>}
       {r && (
         <>
           <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-[1.6rem] bg-navy p-4 text-white"><p className="text-3xl font-black text-lime2">{r.successRate}%</p><p className="text-sm text-white/70">{t(lang, "successRate")}</p></div>
+            <div className="rounded-[1.6rem] bg-navy p-4 text-white shadow-card"><p className="text-3xl font-black text-lime2">{r.successRate}%</p><p className="text-sm text-white/70">{t(lang, "successRate")}</p></div>
             <div className="card"><p className="text-3xl font-black">{r.delivered}</p><p className="text-sm text-navy/60">{t(lang, "delivered")}</p></div>
             <div className="card"><p className="text-3xl font-black text-coral">{r.failed}</p><p className="text-sm text-navy/60">{t(lang, "failed")}</p></div>
           </div>
-          <h2 className="mb-2 mt-5 font-black">{t(lang, "failureReasons")}</h2>
+          <h2 className="section-title">{t(lang, "failureReasons")}</h2>
           <div className="card space-y-1">
             {Object.entries(r.failureReasons).map(([k, v]) => <p key={k} className="flex justify-between"><span>{k.replaceAll("_", " ")}</span><b>{v}</b></p>)}
             {Object.keys(r.failureReasons).length === 0 && <p className="text-navy/50">{t(lang, "noData")}</p>}
           </div>
-          <h2 className="mb-2 mt-5 font-black">{t(lang, "drivers")}</h2>
+          <h2 className="section-title">{t(lang, "drivers")}</h2>
           <div className="grid gap-2 sm:grid-cols-3">
-            {r.drivers.map((d) => <div key={d.id} className="card"><b>{d.name}</b>
+            {r.drivers.map((d) => <div key={d.id} className="card"><p className="flex items-center gap-2.5"><span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-navy font-black text-lime2">{d.name.charAt(0)}</span><b>{d.name}</b></p>
               <p className="text-sm text-navy/60">{d.deliveredToday} {t(lang, "delivered")} · {d.activeStops} active</p>
               <p className="text-sm font-bold">{t(lang, "cashHeld")}: {Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as Currency, lang)).join(" · ") || "₪ 0"}</p></div>)}
           </div>
-          <h2 className="mb-2 mt-5 font-black">{t(lang, "codAgeing")} (delivered, not settled)</h2>
+          <h2 className="section-title">{t(lang, "codAgeing")} (delivered, not settled)</h2>
           <div className="card space-y-1 text-sm">
             {r.codAgeing.slice(0, 12).map((a) => <p key={a.trackingNumber} className="flex justify-between gap-2">
               <span>{a.trackingNumber} · {a.merchantName}</span><b>{formatMoney(a.codMinor, a.currency, lang)} · {a.days}d</b></p>)}
@@ -82,7 +83,7 @@ export default function ReportsPage() {
         </form>
       )}
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "notifications")}</h2>
+      <h2 className="section-title">{t(lang, "notifications")}</h2>
       <p className="mb-2 text-sm text-navy/60">In-app log is live. Email/push entries are honest stubs — logged, not sent — until a provider is wired (iPhone web push also needs home-screen install).</p>
       <div className="card space-y-1.5 text-sm">
         {(notifications.data ?? []).slice(0, 20).map((n) => (

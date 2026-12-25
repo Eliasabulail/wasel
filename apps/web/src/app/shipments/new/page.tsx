@@ -7,6 +7,7 @@ import { post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell } from "@/components/Shell";
+import { PackageIcon } from "@/components/icons";
 
 export default function NewShipmentPage() {
   const { lang, token, user } = useUi();
@@ -22,7 +23,7 @@ export default function NewShipmentPage() {
   });
   return (
     <Shell>
-      <h1 className="mb-3 text-2xl font-black">{t(lang, "createShipment")}</h1>
+      <h1 className="page-title flex items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 place-items-center rounded-2xl bg-coral text-white"><PackageIcon /></span>{t(lang, "createShipment")}</h1>
       <form className="card grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         {user?.role !== "merchant" && (
           <label><span className="label">{t(lang, "merchant")}</span>
@@ -59,7 +60,7 @@ export default function NewShipmentPage() {
             <option>ILS</option><option>JOD</option><option>USD</option>
           </select></label>
         {create.error && <p className="text-red-600 sm:col-span-2">{(create.error as Error).message}</p>}
-        <button className="btn-coral sm:col-span-2" disabled={create.isPending}>{t(lang, "createShipment")}</button>
+        <button className="btn-coral w-full text-base sm:col-span-2" disabled={create.isPending}>{t(lang, "createShipment")}</button>
       </form>
     </Shell>
   );

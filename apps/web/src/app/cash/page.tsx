@@ -6,6 +6,7 @@ import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell } from "@/components/Shell";
+import { CashIcon } from "@/components/icons";
 
 interface Handover { id: string; driverId: string; driverName: string; date: string; currency: Currency; expectedMinor: number; receivedMinor?: number; differenceMinor?: number; status: string; approverName?: string }
 interface Settlement { id: string; merchantName: string; currency: Currency; codMinor: number; feesMinor: number; netMinor: number; shipmentIds: string[]; status: string; createdAt: string }
@@ -40,9 +41,9 @@ export default function CashPage() {
 
   return (
     <Shell>
-      <h1 className="mb-3 text-2xl font-black">{t(lang, "cash")}</h1>
-      {msg && <p className="mb-3 rounded-2xl bg-lime2/30 px-4 py-2 text-sm font-semibold">{msg}</p>}
-      <h2 className="mb-2 font-black">{t(lang, "handovers")}</h2>
+      <h1 className="page-title flex items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-lime2"><CashIcon /></span>{t(lang, "cash")}</h1>
+      {msg && <p className="msg-ok" role="status">{msg}</p>}
+      <h2 className="section-title !mt-2">{t(lang, "handovers")}</h2>
       <div className="space-y-2">
         {(handovers.data ?? []).map((h) => (
           <div key={h.id} className="card">
@@ -68,18 +69,21 @@ export default function CashPage() {
         {handovers.data?.length === 0 && <p className="card text-navy/50">{t(lang, "noData")}</p>}
       </div>
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "drivers")} · {t(lang, "cashHeld")}</h2>
+      <h2 className="section-title">{t(lang, "drivers")} · {t(lang, "cashHeld")}</h2>
       <div className="grid gap-2 sm:grid-cols-3">
         {(drivers.data ?? []).map((d) => (
           <div key={d.id} className="card">
-            <b>{d.name}</b>
-            <p className="font-black">{Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as Currency, lang)).join(" · ") || "₪ 0"}</p>
+            <p className="flex items-center gap-2.5">
+              <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-navy font-black text-lime2">{d.name.charAt(0)}</span>
+              <b>{d.name}</b>
+            </p>
+            <p className="mt-2 text-lg font-black">{Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as Currency, lang)).join(" · ") || "₪ 0"}</p>
             <button className="pill mt-2" onClick={() => createHandover.mutate(d.id)}>End-of-day handover</button>
           </div>
         ))}
       </div>
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "settlements")} (COD − {t(lang, "fee")})</h2>
+      <h2 className="section-title">{t(lang, "settlements")} (COD − {t(lang, "fee")})</h2>
       {canApprove && (
         <div className="card mb-3 flex flex-wrap gap-2">
           <select className="input !w-auto flex-1" value={merchantId} onChange={(e) => setMerchantId(e.target.value)}>

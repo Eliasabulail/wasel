@@ -7,6 +7,7 @@ import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
+import { StoreIcon } from "@/components/icons";
 
 interface Settlement { id: string; merchantName: string; currency: Currency; codMinor: number; feesMinor: number; netMinor: number; status: string; createdAt: string }
 
@@ -32,11 +33,11 @@ export default function MerchantPage() {
   return (
     <Shell>
       <div className="mb-3 flex items-center gap-2">
-        <h1 className="flex-1 text-2xl font-black">{t(lang, "merchant")}{user?.role === "merchant" ? ` · ${user.name}` : ""}</h1>
+        <h1 className="page-title !mb-0 flex flex-1 items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-navy text-lime2"><StoreIcon /></span>{t(lang, "merchant")}{user?.role === "merchant" ? ` · ${user.name}` : ""}</h1>
         <Link href="/shipments/new" className="btn-coral !py-2">{t(lang, "newShipment")}</Link>
       </div>
       {user?.role !== "merchant" && <p className="card mb-3 text-sm">Switch to Souqly or ToyMarket demo role to see the merchant-only view. Staff see all merchants here.</p>}
-      {msg && <p className="mb-3 break-all rounded-2xl bg-lime2/30 px-4 py-2 text-sm font-semibold">{msg}</p>}
+      {msg && <p className="msg-ok break-all" role="status">{msg}</p>}
 
       <div className="space-y-2">
         {(shipments.data?.items ?? []).map((s) => (
@@ -48,7 +49,7 @@ export default function MerchantPage() {
         ))}
       </div>
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "settlements")} / payouts</h2>
+      <h2 className="section-title">{t(lang, "settlements")} / payouts</h2>
       <div className="space-y-2">
         {(settlements.data ?? []).map((s) => (
           <div key={s.id} className="card"><b>{s.merchantName}</b> · {s.status} · net <b>{formatMoney(s.netMinor, s.currency, lang)}</b>
@@ -57,7 +58,7 @@ export default function MerchantPage() {
         {settlements.data?.length === 0 && <p className="card text-navy/50">{t(lang, "noData")}</p>}
       </div>
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "apiKeys")}</h2>
+      <h2 className="section-title">{t(lang, "apiKeys")}</h2>
       <div className="card">
         <p className="text-sm text-navy/60">Create shipments from your store: <code dir="ltr">POST /v1/shipments</code> with header <code dir="ltr">x-api-key</code> and an idempotency key (your order ID).</p>
         {(keys.data ?? []).map((k) => <p key={k.id} className="mt-2 text-sm" dir="ltr">{k.label} · {k.prefix}… {k.revoked ? "(revoked)" : ""}</p>)}
@@ -65,7 +66,7 @@ export default function MerchantPage() {
         <button className="btn-navy mt-3" onClick={() => createKey.mutate()}>Create API key</button>
       </div>
 
-      <h2 className="mb-2 mt-6 font-black">{t(lang, "webhooks")}</h2>
+      <h2 className="section-title">{t(lang, "webhooks")}</h2>
       <div className="card">
         <p className="text-sm text-navy/60">Signed status webhooks (<code dir="ltr">x-wasel-signature: sha256=…</code>) update the order in your store.</p>
         {(hooks.data?.webhooks ?? []).map((w, i) => <p key={i} className="mt-1 break-all text-sm" dir="ltr">{w.url} {w.active ? "· active" : ""}</p>)}
