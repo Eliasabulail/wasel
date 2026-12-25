@@ -7,8 +7,9 @@ import type { SessionUser } from "@wasel/shared";
 import { post } from "@/lib/api";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
-import { BoardIcon, CashIcon, LockIcon, MoreIcon, StoreIcon, TruckIcon, UserIcon } from "@/components/icons";
+import { BoardIcon, CashIcon, LockIcon, MoreIcon, StoreIcon, TruckIcon } from "@/components/icons";
 import { RibbonWIcon } from "@/components/Logo";
+import { initials } from "@/lib/drivers";
 
 export function useAuth() {
   const { token, user } = useUi();
@@ -57,10 +58,8 @@ export function LoginForm() {
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { lang, setLang, user, clearAuth } = useUi();
+  const { lang, setLang, user } = useUi();
   const pathname = usePathname();
-  const router = useRouter();
-  const qc = useQueryClient();
   // Bottom nav per role. The Driver tab is the driver's own stops screen
   // and is shown ONLY to the driver role; staff manage drivers via /drivers.
   const role = user?.role;
@@ -68,53 +67,44 @@ export function Shell({ children }: { children: React.ReactNode }) {
     ? [
         { href: "/driver", label: t(lang, "driverView"), Icon: TruckIcon },
         { href: "/cash", label: t(lang, "cash"), Icon: CashIcon },
-        { href: "/reports", label: t(lang, "more"), Icon: MoreIcon },
+        { href: "/more", label: t(lang, "more"), Icon: MoreIcon },
       ]
     : role === "merchant"
       ? [
           { href: "/merchant", label: t(lang, "merchant"), Icon: StoreIcon },
           { href: "/", label: t(lang, "shipments"), Icon: BoardIcon },
-          { href: "/reports", label: t(lang, "more"), Icon: MoreIcon },
+          { href: "/more", label: t(lang, "more"), Icon: MoreIcon },
         ]
       : role
         ? [
             { href: "/", label: t(lang, "board"), Icon: BoardIcon },
             { href: "/drivers", label: t(lang, "drivers"), Icon: TruckIcon },
             { href: "/cash", label: t(lang, "cash"), Icon: CashIcon },
-            { href: "/reports", label: t(lang, "more"), Icon: MoreIcon },
+            { href: "/more", label: t(lang, "more"), Icon: MoreIcon },
           ]
         : [
             { href: "/", label: t(lang, "board"), Icon: BoardIcon },
             { href: "/cash", label: t(lang, "cash"), Icon: CashIcon },
-            { href: "/reports", label: t(lang, "more"), Icon: MoreIcon },
+            { href: "/more", label: t(lang, "more"), Icon: MoreIcon },
           ];
   return (
     <div className="mx-auto max-w-5xl px-3 pb-28 pt-3 sm:px-5">
+      {/* Slim header (Profile Hub): logo + wordmark, language, avatar → More.
+          Identity/role lives in the More hub, not duplicated here. */}
       <header className="no-print mb-3 flex items-center justify-between gap-2">
-        <Link href="/" className="flex items-center gap-2">
+        <Link href="/" className="flex min-h-[44px] items-center gap-2" aria-label="Wasel واصل">
           <RibbonWIcon className="h-11 w-11" />
-          <span className="leading-tight">
-            <span className="block text-lg font-black tracking-tight">Wasel <span className="text-coral">واصل</span></span>
-            <span className="block text-xs text-navy/50">{user ? `${user.name} · ${user.role.replaceAll("_", " ")}` : "Delivery tracking"}</span>
-          </span>
+          <span className="text-lg font-black tracking-tight">Wasel <span className="text-coral">واصل</span></span>
         </Link>
         <div className="flex items-center gap-2">
-          {user?.role !== "driver" && (
-            <Link href="/merchant" className="pill hidden !bg-white shadow-card sm:inline-flex">{t(lang, "merchant")}</Link>
-          )}
-          {user && (
-            <Link href="/settings" aria-label={t(lang, "settings")} className="pill !bg-white shadow-card">
-              <UserIcon className="h-5 w-5" /><span className="hidden sm:inline">{t(lang, "settings")}</span>
-            </Link>
-          )}
           <button className="pill !bg-white shadow-card" onClick={() => setLang(lang === "en" ? "ar" : "en")}>
             {lang === "en" ? "العربية" : "English"}
           </button>
           {user && (
-            <button className="pill hidden !bg-white shadow-card sm:inline-flex"
-              onClick={() => { clearAuth(); qc.clear(); router.push("/login"); }}>
-              {t(lang, "signOut")}
-            </button>
+            <Link href="/more" aria-label={`${t(lang, "more")} — ${user.name}`}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-lime2 font-black text-navy shadow-card transition active:scale-[.97]">
+              {initials(user.name)}
+            </Link>
           )}
         </div>
       </header>
@@ -127,7 +117,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <nav aria-label="Main" className="no-print fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-md items-stretch justify-between gap-1 rounded-full bg-navy p-1.5 shadow-nav">
         {tabs.map(({ href, label, Icon }) => {
           const active = href === "/" ? pathname === "/"
-            : pathname === href || pathname.startsWith(href + "/");
+            : href === "/more"
+              ? pathname === "/more" || pathname.startsWith("/more/")
+                || pathname === "/settings" || pathname.startsWith("/reports")
+              : pathname === href || pathname.startsWith(href + "/");
           return (
             <Link key={href} href={href} aria-current={active ? "page" : undefined}
               className={`flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-xs font-bold transition active:scale-[.97] ${active ? "bg-lime2 text-navy" : "text-white/85"}`}>

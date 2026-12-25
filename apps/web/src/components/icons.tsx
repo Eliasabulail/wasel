@@ -55,3 +55,21 @@ export const LockIcon = ({ className = "h-5 w-5" }: IconProps) => (
 export const UserIcon = ({ className = "h-5 w-5" }: IconProps) => (
   <svg {...base} className={`shrink-0 ${className}`}><circle cx="12" cy="8" r="3.6" /><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" /></svg>
 );
+export const BuildingIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h3a1 1 0 0 1 1 1v11M2.5 21h19" /><path d="M7.5 7h.01M11 7h.01M7.5 11h.01M11 11h.01M7.5 15h.01M11 15h.01" /></svg>
+);
+export const UsersIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><circle cx="9" cy="8.5" r="3.2" /><path d="M3 20a6 6 0 0 1 12 0M16 5.6a3.2 3.2 0 0 1 0 5.8M17.5 14.6A6 6 0 0 1 21 20" /></svg>
+);
+export const BellIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15Z" /><path d="M10 21a2.2 2.2 0 0 0 4 0" /></svg>
+);
+export const GearIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" /></svg>
+);
+export const GlobeIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
+);
+export const ChevronIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} strokeWidth={2.5} className={`shrink-0 ${className} rtl:-scale-x-100`}><path d="m9 5 7 7-7 7" /></svg>
+);

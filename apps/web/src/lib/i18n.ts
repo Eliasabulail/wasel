@@ -60,6 +60,22 @@ const dict = {
     driverCreated: "Driver created. Share the initial password privately.",
     passwordResetDone: "Password reset. Driver sessions were signed out.",
     selectCompanyFirst: "Create a company first (More), then add its drivers.",
+    manage: "Manage", moneyReports: "Money & reports", system: "System",
+    merchants: "Merchants", staff: "Staff", language: "Language",
+    companiesSub: "Create company, owners, plans",
+    merchantsSub: "Add merchant to a company",
+    staffSub: "Invite dispatcher, accountant, driver",
+    driversSub: "Manage drivers and stops",
+    reportsSub: "Success rate, failure reasons, COD ageing",
+    cashSub: "Handovers and settlements",
+    notificationsSub: "In-app log",
+    merchantSub: "Settlements, API keys, webhooks",
+    settingsSub: "Change password",
+    languageSub: "English / العربية",
+    backToMore: "Back to More",
+    notificationsNote: "In-app log is live. Email/push entries are honest stubs — logged, not sent — until a provider is wired (iPhone web push also needs home-screen install).",
+    codAgeingNote: "delivered, not settled",
+    staffList: "Staff accounts",
   },
   ar: {
     brand: "واصل", board: "اللوحة", drivers: "السائقون", cash: "النقد", more: "المزيد",
@@ -121,10 +137,35 @@ const dict = {
     driverCreated: "تم إنشاء السائق. شارك كلمة المرور الأولية بشكل خاص.",
     passwordResetDone: "تمت إعادة تعيين كلمة المرور وتسجيل خروج جلسات السائق.",
     selectCompanyFirst: "أنشئ شركة أولاً (المزيد) ثم أضف سائقيها.",
+    manage: "الإدارة", moneyReports: "المال والتقارير", system: "النظام",
+    merchants: "التجار", staff: "الموظفون", language: "اللغة",
+    companiesSub: "إنشاء الشركات والمالكين والخطط",
+    merchantsSub: "إضافة تاجر إلى شركة",
+    staffSub: "دعوة موزّع أو محاسب أو سائق",
+    driversSub: "إدارة السائقين والمحطات",
+    reportsSub: "نسبة النجاح وأسباب الفشل وتقادم النقد",
+    cashSub: "تسليمات النقد والتسويات",
+    notificationsSub: "سجل داخل التطبيق",
+    merchantSub: "التسويات ومفاتيح API والويب هوك",
+    settingsSub: "تغيير كلمة المرور",
+    languageSub: "English / العربية",
+    backToMore: "عودة إلى المزيد",
+    notificationsNote: "السجل داخل التطبيق يعمل فعلياً. إدخالات البريد/الدفع تجريبية — تُسجَّل ولا تُرسَل — حتى يتم ربط مزوّد (دفع الويب على آيفون يحتاج تثبيت التطبيق على الشاشة الرئيسية).",
+    codAgeingNote: "تم التوصيل، لم تُسوَّ بعد",
+    staffList: "حسابات الموظفين",
   },
 } as const;
 export type TKey = keyof (typeof dict)["en"];
 export const t = (lang: Lang, key: TKey) => dict[lang][key];
+
+export const ROLE_LABEL: Record<string, { en: string; ar: string }> = {
+  platform_admin: { en: "Platform admin", ar: "مسؤول المنصة" },
+  company_owner: { en: "Company owner", ar: "مالك الشركة" },
+  dispatcher: { en: "Dispatcher", ar: "الموزّع" },
+  accountant: { en: "Accountant", ar: "المحاسب" },
+  driver: { en: "Driver", ar: "السائق" },
+  merchant: { en: "Merchant", ar: "التاجر" },
+};
 
 export const STATUS_LABEL: Record<string, { en: string; ar: string }> = {
   created: { en: "Created", ar: "أُنشئت" }, assigned: { en: "Assigned", ar: "عُيّنت" },
