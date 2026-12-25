@@ -68,3 +68,9 @@ test("date formatting matches the previous inline locale calls", () => {
   const iso = "2026-12-25T10:30:00.000Z";
   assert.equal(dateText(iso, "en"), new Date(iso).toLocaleDateString("en-GB"));
 });
+
+test("audit: invalid money text never becomes NaN minor units", () => {
+  assert.equal(parseMajorToMinor("abc", "ILS"), 0);
+  assert.equal(parseMajorToMinor("1,5", "JOD"), 0);
+  assert.equal(cashHeldText({ EUR: 500, ILS: 8500 }, "en"), "₪ 85");
+});

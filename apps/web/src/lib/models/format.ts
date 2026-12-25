@@ -18,7 +18,8 @@ export type CashHeld = Record<string, number>;
 export function normalizeCashHeld(cash?: CashHeld | null): CashHeld {
   if (!cash) return {};
   return Object.fromEntries(
-    Object.entries(cash).filter(([, v]) => typeof v === "number" && Number.isFinite(v)),
+    Object.entries(cash).filter(([c, v]) =>
+      c in CURRENCY_DECIMALS && typeof v === "number" && Number.isFinite(v)),
   );
 }
 
@@ -28,8 +29,11 @@ export const cashHeldText = (cash: CashHeld | null | undefined, lang: Lang) =>
     .join(" · ") || formatMoney(0, "ILS", lang);
 
 /** Major-unit input (form field) to integer minor units. */
-export const parseMajorToMinor = (value: string | number, currency: Currency) =>
-  toMinor(Number(value || 0), currency);
+export const parseMajorToMinor = (value: string | number, currency: Currency) => {
+  const major = Number(value || 0);
+  // Invalid text must not become NaN minor units sent to the API.
+  return Number.isFinite(major) ? toMinor(major, currency) : 0;
+};
 
 export const minorToMajor = (minor: number, currency: Currency) =>
   minor / 10 ** CURRENCY_DECIMALS[currency];

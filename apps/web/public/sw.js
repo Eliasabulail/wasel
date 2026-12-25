@@ -15,8 +15,10 @@ self.addEventListener("fetch", (e) => {
     return;
   }
   e.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((res) => {
-    const copy = res.clone();
-    caches.open(CACHE).then((c) => c.put(request, copy));
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(request, copy));
+    }
     return res;
   })));
 });

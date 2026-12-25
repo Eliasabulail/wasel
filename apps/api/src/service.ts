@@ -1,13 +1,14 @@
 import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
-import { randomBytes } from "crypto";
+import { randomBytes, randomInt } from "crypto";
 import {
-  Currency, SessionUser, Role, ServiceType, ShipmentStatus,
+  CURRENCY_DECIMALS, Currency, SessionUser, Role, ServiceType, ShipmentStatus,
 } from "@wasel/shared";
 import {
-  AuditEntry, calculateFee, domainErr as err, hashPassword, InternalShipment,
-  isLegacyPasswordHash, NotificationLog, Proof, requireRole, settlementTotals,
-  sha256, signPayload, TransitionInput, uid, User, validateTransition,
-  verifyPassword,
+  AuditEntry, calculateFee, CURRENCIES, domainErr as err, hashPassword,
+  InternalShipment, isLegacyPasswordHash, isValidMinor, NotificationLog,
+  Proof, requireRole, ROLES, SERVICE_TYPES, settlementTotals, sha256,
+  signPayload, TransitionInput, uid, User, validateTransition,
+  validateWebhookUrl, verifyPassword,
 } from "./domain";
 import { createRepositoryFromEnv } from "./postgres-repository";
 import { PLATFORM, Repository, TenantContext } from "./repository";
@@ -25,6 +26,10 @@ export interface CreateShipmentInput {
  *  in the row-level-security settings. */
 const ctxOf = (user: SessionUser): TenantContext =>
   user.role === "platform_admin" ? PLATFORM : { tenantId: user.tenantId };
+
+/** Scrypt hash of a random throwaway password, computed once at boot.
+ *  Login verifies against it when the email is unknown (timing parity). */
+const DUMMY_PASSWORD_HASH = hashPassword(randomBytes(18).toString("hex"));
 
 @Injectable()
 export class DeliveryService implements OnModuleInit {
@@ -88,6 +93,13 @@ export class DeliveryService implements OnModuleInit {
       throw err(429, "Too many failed attempts. Try again in a few minutes.");
   }
   private recordFailure(key: string): void {
+    // Bound the map: attacker-chosen emails must not grow it without limit.
+    if (this.loginFailures.size > 5000) {
+      const now = Date.now();
+      for (const [k, v] of this.loginFailures)
+        if (v.lockedUntil <= now) this.loginFailures.delete(k);
+      if (this.loginFailures.size > 5000) this.loginFailures.clear();
+    }
     const rec = this.loginFailures.get(key) ?? { count: 0, lockedUntil: 0 };
     rec.count += 1;
     if (rec.count >= 10) { rec.lockedUntil = Date.now() + 5 * 60_000; rec.count = 0; }
@@ -97,6 +109,9 @@ export class DeliveryService implements OnModuleInit {
     const key = email.trim().toLowerCase();
     this.checkLockout(key);
     const user = await this.repo.getUserByEmail(PLATFORM, key);
+    // Verify against a dummy hash for unknown emails so response timing
+    // does not reveal whether the account exists.
+    if (!user) verifyPassword(password, DUMMY_PASSWORD_HASH);
     if (!user || !verifyPassword(password, user.passwordHash)) {
       this.recordFailure(key);
       throw err(401, "Invalid email or password");
@@ -143,8 +158,10 @@ export class DeliveryService implements OnModuleInit {
     if (apiKey) {
       const key = await this.repo.getApiKeyByHash(PLATFORM, sha256(apiKey));
       if (!key || key.revoked) throw err(401, "Invalid API key");
-      const merchant = (await this.repo.getMerchant(PLATFORM, key.merchantId))!;
-      const tenant = (await this.repo.getTenant(PLATFORM, key.tenantId))!;
+      const merchant = await this.repo.getMerchant(PLATFORM, key.merchantId);
+      const tenant = await this.repo.getTenant(PLATFORM, key.tenantId);
+      if (!merchant || !tenant || merchant.tenantId !== key.tenantId)
+        throw err(401, "Invalid API key");
       return { id: `apikey:${key.id}`, tenantId: key.tenantId, tenantName: tenant.name, name: merchant.name + " (API)", email: merchant.contact, role: "merchant", merchantId: key.merchantId };
     }
     const userId = token
@@ -203,8 +220,11 @@ export class DeliveryService implements OnModuleInit {
     if (q.driverId) rows = rows.filter((s) => s.driverId === q.driverId);
     if (q.date) rows = rows.filter((s) => s.createdAt.startsWith(q.date!));
     if (q.search) rows = rows.filter((s) => (s.trackingNumber + s.recipientName + s.city).toLowerCase().includes(q.search!.toLowerCase()));
-    const limit = Math.min(100, Number(q.limit ?? 50) || 50);
-    const start = q.cursor ? rows.findIndex((s) => s.id === q.cursor) + 1 : 0;
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(q.limit ?? 50)) || 50));
+    const cursorAt = q.cursor ? rows.findIndex((s) => s.id === q.cursor) : -1;
+    // An unknown cursor is the end of the list, not a restart from page 1
+    // (which would re-deliver rows the client already saw).
+    const start = q.cursor ? (cursorAt >= 0 ? cursorAt + 1 : rows.length) : 0;
     const page = rows.slice(start, start + limit);
     return { items: page.map(publicShipment), nextCursor: start + limit < rows.length ? page[page.length - 1]?.id : null, total: rows.length };
   }
@@ -245,8 +265,22 @@ export class DeliveryService implements OnModuleInit {
 
   async createShipment(user: SessionUser, input: CreateShipmentInput) {
     requireRole(user, ["company_owner", "dispatcher", "merchant"]);
-    if (!input.recipientName || !input.recipientPhone || !input.city)
+    if (!input || typeof input.recipientName !== "string" || !input.recipientName.trim()
+      || typeof input.recipientPhone !== "string" || !input.recipientPhone.trim()
+      || typeof input.city !== "string" || !input.city.trim())
       throw err(422, "recipientName, recipientPhone and city are required");
+    if (input.currency !== undefined && !CURRENCIES.includes(input.currency))
+      throw err(422, `currency must be one of ${CURRENCIES.join(", ")}`);
+    if (input.serviceType !== undefined && !SERVICE_TYPES.includes(input.serviceType))
+      throw err(422, `serviceType must be one of ${SERVICE_TYPES.join(", ")}`);
+    if (input.codMinor !== undefined && !isValidMinor(input.codMinor))
+      throw err(422, "codMinor must be a non-negative integer (minor units)");
+    if (input.weightKg !== undefined
+      && (!Number.isFinite(input.weightKg) || input.weightKg <= 0 || input.weightKg > 1000))
+      throw err(422, "weightKg must be between 0 and 1000");
+    if ((input.lat !== undefined && (!Number.isFinite(input.lat) || Math.abs(input.lat) > 90))
+      || (input.lng !== undefined && (!Number.isFinite(input.lng) || Math.abs(input.lng) > 180)))
+      throw err(422, "lat/lng out of range");
     const merchantId = await this.resolveMerchantId(user, input.merchantId);
     const merchant = await this.repo.getMerchant(ctxOf(user), merchantId);
     if (!merchant || (user.role !== "platform_admin" && merchant.tenantId !== user.tenantId))
@@ -272,7 +306,7 @@ export class DeliveryService implements OnModuleInit {
       zone, weightKg, serviceType, status: "created", deliveryFeeMinor: fee,
       codMinor: input.codMinor ?? 0, currency, attempts: 0, stopOrder: 99,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), version: 1,
-      proofCode: String(Math.floor(1000 + Math.random() * 9000)), settled: false,
+      proofCode: String(randomInt(1000, 10000)), settled: false,
       idempotencyKey: input.idempotencyKey,
     };
     await this.repo.insertShipment(ctxOf(user), {
@@ -286,8 +320,11 @@ export class DeliveryService implements OnModuleInit {
 
   async importCsv(user: SessionUser, csv: string) {
     requireRole(user, ["company_owner", "dispatcher", "merchant"]);
+    if (typeof csv !== "string" || csv.length > 1_000_000)
+      throw err(422, "CSV is too large (1 MB max)");
     const lines = csv.trim().split(/\r?\n/).filter(Boolean);
     if (lines.length < 2) throw err(422, "CSV needs a header row and at least one data row");
+    if (lines.length > 1001) throw err(422, "CSV import is limited to 1000 rows at a time");
     const head = splitCsv(lines[0]!).map((h) => h.trim());
     const created: string[] = []; const errors: string[] = [];
     for (const [idx, line] of lines.slice(1).entries()) {
@@ -315,8 +352,11 @@ export class DeliveryService implements OnModuleInit {
     const s = await this.getShipment(user, id);
     if (!["created", "assigned"].includes(s.status))
       throw err(422, `Shipment can only be edited while created/assigned (now ${s.status})`);
-    for (const k of ["recipientName", "recipientPhone", "city", "area", "landmark", "notes"] as const)
-      if (patch[k] !== undefined) (s as unknown as Record<string, unknown>)[k] = patch[k];
+    for (const k of ["recipientName", "recipientPhone", "city", "area", "landmark", "notes"] as const) {
+      if (patch[k] === undefined) continue;
+      if (typeof patch[k] !== "string") throw err(422, `${k} must be a string`);
+      (s as unknown as Record<string, unknown>)[k] = patch[k];
+    }
     s.version += 1; s.updatedAt = new Date().toISOString();
     await this.repo.updateShipment(ctxOf(user), s);
     return publicShipment(s);
@@ -373,6 +413,8 @@ export class DeliveryService implements OnModuleInit {
 
   async assign(user: SessionUser, shipmentIds: string[], driverId: string) {
     requireRole(user, ["company_owner", "dispatcher"]);
+    if (!Array.isArray(shipmentIds) || shipmentIds.length > 200)
+      throw err(422, "shipmentIds must be an array of at most 200 ids");
     const driver = await this.repo.getUser(ctxOf(user), driverId);
     if (!driver || driver.role !== "driver" || (user.role !== "platform_admin" && driver.tenantId !== user.tenantId))
       throw err(422, "Unknown driver for this company");
@@ -418,7 +460,7 @@ export class DeliveryService implements OnModuleInit {
       needsYou: [
         ...(unassigned.length ? [{ kind: "unassigned", count: unassigned.length, title: "Unassigned parcels", detail: [...new Set(unassigned.map((s) => s.city))].join(" · "), action: "Assign" }] : []),
         ...failed.slice(0, 3).map((s) => ({ kind: "failed", shipmentId: s.id, count: s.attempts, title: s.recipientName, detail: `${s.city} · ${s.driverName ?? ""}`, action: "No answer / retry" })),
-        ...handovers.map((h) => ({ kind: "handover", handoverId: h.id, count: 0, title: "Cash handover", detail: `${h.driverName} · expected ${h.expectedMinor / 100} ${h.currency}`, action: "Approve" })),
+        ...handovers.map((h) => ({ kind: "handover", handoverId: h.id, count: 0, title: "Cash handover", detail: `${h.driverName} · expected ${h.expectedMinor / 10 ** CURRENCY_DECIMALS[h.currency]} ${h.currency}`, action: "Approve" })),
       ],
       conflicts: (await this.repo.listSyncConflicts(ctxOf(user)))
         .filter((c) => user.role === "platform_admin" || c.tenantId === user.tenantId),
@@ -669,8 +711,14 @@ export class DeliveryService implements OnModuleInit {
   /** Offline sync: dedupe by clientEventId, flag conflicts, never overwrite. */
   async sync(user: SessionUser, actions: (TransitionInput & { clientEventId: string; shipmentId: string; baseVersion?: number })[]) {
     requireRole(user, ["driver", "dispatcher", "company_owner"]);
+    if (!Array.isArray(actions) || actions.length > 200)
+      throw err(422, "actions must be an array of at most 200 queued actions");
     const results = [];
     for (const a of actions) {
+      if (!a?.clientEventId || !a?.shipmentId || !a?.to) {
+        results.push({ clientEventId: a?.clientEventId ?? "", status: "rejected", error: "Queued action is missing clientEventId, shipmentId or to" });
+        continue;
+      }
       if (await this.repo.hasClientEvent(PLATFORM, a.clientEventId)) {
         results.push({ clientEventId: a.clientEventId, status: "duplicate" });
         continue;
@@ -717,7 +765,7 @@ export class DeliveryService implements OnModuleInit {
     if (!s) throw err(404, "Tracking link not found");
     await this.repo.insertChangeTimeRequest(PLATFORM, {
       id: uid("ctr"), tenantId: s.tenantId, shipmentId: s.id,
-      note: note || "Recipient asked to change delivery time",
+      note: (typeof note === "string" ? note.trim().slice(0, 500) : "") || "Recipient asked to change delivery time",
       createdAt: new Date().toISOString(),
     }, this.notificationsFor(s, `${s.trackingNumber}: recipient requested a time change.`));
     return { ok: true };
@@ -727,10 +775,12 @@ export class DeliveryService implements OnModuleInit {
   async handovers(user: SessionUser) {
     requireRole(user, ["company_owner", "dispatcher", "accountant", "driver"]);
     return (await this.repo.listHandovers(ctxOf(user)))
+      .filter((h) => user.role === "platform_admin" || h.tenantId === user.tenantId)
       .filter((h) => user.role !== "driver" || h.driverId === user.id);
   }
   async createHandover(user: SessionUser, driverId: string, currency: Currency) {
     requireRole(user, ["driver", "accountant", "company_owner", "dispatcher"]);
+    if (!CURRENCIES.includes(currency)) throw err(422, `currency must be one of ${CURRENCIES.join(", ")}`);
     const id = user.role === "driver" ? user.id : driverId;
     const driver = await this.repo.getUser(PLATFORM, id);
     if (!driver || driver.role !== "driver"
@@ -749,8 +799,13 @@ export class DeliveryService implements OnModuleInit {
   }
   async approveHandover(user: SessionUser, id: string, receivedMinor: number, approve = true) {
     requireRole(user, ["accountant", "company_owner"]);
+    if (!isValidMinor(receivedMinor))
+      throw err(422, "receivedMinor must be a non-negative integer (minor units)");
     const h = await this.repo.getHandover(ctxOf(user), id);
-    if (!h) throw err(404, "Handover not found");
+    // Cross-tenant handover looks like "not found" (the in-memory
+    // repository does not apply the tenant context itself).
+    if (!h || (user.role !== "platform_admin" && h.tenantId !== user.tenantId))
+      throw err(404, "Handover not found");
     if (h.status !== "pending") throw err(422, "Handover already decided");
     h.receivedMinor = receivedMinor;
     h.differenceMinor = receivedMinor - h.expectedMinor;
@@ -767,6 +822,7 @@ export class DeliveryService implements OnModuleInit {
   }
   async createSettlement(user: SessionUser, merchantId: string, currency: Currency) {
     requireRole(user, ["accountant", "company_owner"]);
+    if (!CURRENCIES.includes(currency)) throw err(422, `currency must be one of ${CURRENCIES.join(", ")}`);
     const merchant = await this.repo.getMerchant(ctxOf(user), merchantId);
     if (!merchant || (user.role !== "platform_admin" && merchant.tenantId !== user.tenantId))
       throw err(422, "Unknown merchant");
@@ -787,42 +843,65 @@ export class DeliveryService implements OnModuleInit {
   }
 
   // ---------- merchant integrations ----------
+  /** Merchant for integrations: must exist and belong to the caller's
+   *  tenant (platform admin excepted). Without this, an owner could mint
+   *  an API key / webhook for another company's merchant. */
+  private async integrationMerchant(user: SessionUser, requestedMerchantId?: string) {
+    const merchantId = await this.resolveMerchantId(user, requestedMerchantId);
+    const merchant = await this.repo.getMerchant(PLATFORM, merchantId);
+    if (!merchant || (user.role !== "platform_admin" && merchant.tenantId !== user.tenantId))
+      throw err(422, "Unknown merchant for this company");
+    return merchant;
+  }
   async createApiKey(user: SessionUser, label: string, requestedMerchantId?: string) {
     requireRole(user, ["merchant", "company_owner", "platform_admin"]);
-    const merchantId = await this.resolveMerchantId(user, requestedMerchantId);
+    const merchant = await this.integrationMerchant(user, requestedMerchantId);
+    const merchantId = merchant.id;
     const raw = "wasel_live_" + randomBytes(18).toString("hex");
-    const merchant = await this.repo.getMerchant(PLATFORM, merchantId);
-    const key = { id: uid("key"), tenantId: merchant?.tenantId ?? user.tenantId, merchantId, label: label || "API key", keyHash: sha256(raw), prefix: raw.slice(0, 14), createdAt: new Date().toISOString(), revoked: false };
+    const key = { id: uid("key"), tenantId: merchant.tenantId, merchantId, label: label || "API key", keyHash: sha256(raw), prefix: raw.slice(0, 14), createdAt: new Date().toISOString(), revoked: false };
     await this.repo.insertApiKey(ctxOf(user), key);
     return { id: key.id, label: key.label, prefix: key.prefix, apiKey: raw, note: "Shown once. Only a hash is stored." };
   }
   async listApiKeys(user: SessionUser) {
+    requireRole(user, ["merchant", "company_owner", "platform_admin"]);
     return (await this.repo.listApiKeys(ctxOf(user)))
+      .filter((k) => user.role === "platform_admin" || k.tenantId === user.tenantId)
       .filter((k) => user.role !== "merchant" || k.merchantId === user.merchantId)
       .map(({ keyHash: _h, ...k }) => k);
   }
   async setWebhook(user: SessionUser, url: string, requestedMerchantId?: string) {
     requireRole(user, ["merchant", "company_owner", "platform_admin"]);
-    if (!/^https?:\/\//.test(url)) throw err(422, "Webhook URL must start with http(s)://");
-    const merchantId = await this.resolveMerchantId(user, requestedMerchantId);
-    const merchant = await this.repo.getMerchant(PLATFORM, merchantId);
+    const safeUrl = validateWebhookUrl(url ?? "");
+    const merchant = await this.integrationMerchant(user, requestedMerchantId);
+    const merchantId = merchant.id;
     const hook = await this.repo.upsertWebhook(ctxOf(user), {
-      id: uid("whk"), tenantId: merchant?.tenantId ?? user.tenantId, merchantId, url,
+      id: uid("whk"), tenantId: merchant.tenantId, merchantId, url: safeUrl,
       secret: "whsec_" + randomBytes(12).toString("hex"), active: true,
     });
     return { url: hook.url, secret: hook.secret };
   }
   async webhookInfo(user: SessionUser) {
+    requireRole(user, ["merchant", "company_owner", "platform_admin"]);
     const merchantId = user.role === "merchant" ? user.merchantId : undefined;
-    const webhooks = await this.repo.listWebhooks(ctxOf(user), merchantId);
+    const inTenant = (tenantId: string) =>
+      user.role === "platform_admin" || tenantId === user.tenantId;
+    const webhooks = (await this.repo.listWebhooks(ctxOf(user), merchantId))
+      .filter((w) => inTenant(w.tenantId));
     const deliveries = await this.repo.listWebhookDeliveries(ctxOf(user));
     return {
       webhooks: webhooks.map((w) => ({ url: w.url, active: w.active })),
       deliveries: deliveries
+        .filter((d) => inTenant(d.tenantId))
         .filter((d) => !merchantId || d.merchantId === merchantId).slice(-30).reverse(),
     };
   }
   private async fireWebhooks(s: InternalShipment, event: string) {
+    // Fire-and-forget from transitions: a repository failure here must not
+    // surface as an unhandled rejection that can take the process down.
+    try { await this.fireWebhooksInner(s, event); }
+    catch (e) { this.log.warn(`Webhook dispatch failed: ${(e as Error).message}`); }
+  }
+  private async fireWebhooksInner(s: InternalShipment, event: string) {
     const ctx: TenantContext = { tenantId: s.tenantId };
     for (const hook of (await this.repo.listWebhooks(ctx, s.merchantId)).filter((w) => w.active)) {
       const body = JSON.stringify({ event, trackingNumber: s.trackingNumber, externalOrderId: s.externalOrderId, status: s.status, at: new Date().toISOString() });
@@ -831,7 +910,7 @@ export class DeliveryService implements OnModuleInit {
       try {
         const res = await fetch(hook.url, {
           method: "POST", headers: { "content-type": "application/json", "x-wasel-signature": signPayload(hook.secret, body) },
-          body, signal: AbortSignal.timeout(3000),
+          body, redirect: "error", signal: AbortSignal.timeout(3000),
         });
         delivery.httpStatus = res.status;
         delivery.status = res.ok ? "delivered" : "failed";
@@ -855,15 +934,19 @@ export class DeliveryService implements OnModuleInit {
     const failed = rows.filter((s) => s.status === "failed_attempt" || s.status === "returned").length;
     const reasons: Record<string, number> = {};
     for (const e of await this.repo.listEvents(ctxOf(user)))
-      if (e.to === "failed_attempt" && e.reason) reasons[e.reason] = (reasons[e.reason] ?? 0) + 1;
+      if ((user.role === "platform_admin" || e.tenantId === user.tenantId)
+        && e.to === "failed_attempt" && e.reason)
+        reasons[e.reason] = (reasons[e.reason] ?? 0) + 1;
     const ageing = rows.filter((s) => s.status === "delivered" && !s.settled)
       .map((s) => ({ trackingNumber: s.trackingNumber, merchantName: s.merchantName, codMinor: s.collectedMinor ?? 0, currency: s.currency, days: Math.max(0, Math.floor((Date.now() - Date.parse(s.updatedAt)) / 86400_000)) }));
-    const collections = await this.repo.listCollections(ctxOf(user));
+    const collections = (await this.repo.listCollections(ctxOf(user)))
+      .filter((c) => user.role === "platform_admin" || c.tenantId === user.tenantId);
     return {
       successRate: delivered + failed ? Math.round((delivered / (delivered + failed)) * 100) : 100,
       delivered, failed, failureReasons: reasons,
       drivers: await this.drivers(user), codAgeing: ageing,
-      unsettledByCurrency: sumByCurrency(collections),
+      // Cash still with drivers: collections not yet handed over.
+      unsettledByCurrency: sumByCurrency(collections.filter((c) => !c.handoverId)),
     };
   }
   async tenants(user: SessionUser) {
@@ -920,7 +1003,10 @@ export class DeliveryService implements OnModuleInit {
     requireRole(user, ["company_owner", "platform_admin"]);
     if (role === "platform_admin" && user.role !== "platform_admin")
       throw err(403, "Only the platform admin can create platform admins");
+    if (!ROLES.includes(role)) throw err(422, `role must be one of ${ROLES.join(", ")}`);
     if (!name?.trim() || !email?.trim()) throw err(422, "Name and email are required");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      throw err(422, "A valid email is required");
     if (!password || password.length < 8)
       throw err(422, "Initial password must be at least 8 characters");
     if (await this.repo.getUserByEmail(PLATFORM, email.trim().toLowerCase()))
@@ -935,8 +1021,14 @@ export class DeliveryService implements OnModuleInit {
     }
     const u: User = {
       id: uid("u"), tenantId: tid, tenantName: tenant.name, name: name.trim(),
-      email: email.trim().toLowerCase(), role, merchantId,
+      email: email.trim().toLowerCase(), role,
+      merchantId: role === "merchant" ? merchantId : undefined,
       branch: tenant.branch, passwordHash: hashPassword(password),
+      phone: profile.phone?.trim() || undefined,
+      zone: profile.zone?.trim() || undefined,
+      vehicle: profile.vehicle?.trim() || undefined,
+      plate: profile.plate?.trim() || undefined,
+      ...(role === "driver" ? { active: true } : {}),
     };
     await this.repo.insertUser(PLATFORM, u);
     const { passwordHash: _p, ...safe } = u;

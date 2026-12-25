@@ -1,6 +1,6 @@
 import { ShipmentEvent } from "@wasel/shared";
 import {
-  ApiKey, AuditEntry, CashCollection, ChangeTimeRequest, Handover,
+  ApiKey, AuditEntry, CashCollection, ChangeTimeRequest, domainErr, Handover,
   InternalShipment, Merchant, NotificationLog, PriceRule, Proof, Settlement,
   SyncConflict, Tenant, User, Webhook, WebhookDelivery,
 } from "./domain";
@@ -171,7 +171,13 @@ export class InMemoryRepository implements Repository {
     return h ? clone(h) : undefined;
   }
   async insertHandover(_ctx: TenantContext, handover: Handover, collectionIds: string[]) {
-    for (const c of this.state.collections) if (collectionIds.includes(c.id)) c.handoverId = handover.id;
+    // Claim only unhanded collections; if a concurrent handover already
+    // claimed some, fail instead of double-counting the same cash.
+    const claimable = this.state.collections
+      .filter((c) => collectionIds.includes(c.id) && !c.handoverId);
+    if (claimable.length !== collectionIds.length)
+      throw domainErr(409, "Some collections were already handed over; refresh and retry");
+    for (const c of claimable) c.handoverId = handover.id;
     this.state.handovers.push(clone(handover));
   }
   async updateHandover(_ctx: TenantContext, handover: Handover, audit?: AuditEntry) {
@@ -181,10 +187,14 @@ export class InMemoryRepository implements Repository {
   }
   async listSettlements() { return clone(this.state.settlements); }
   async insertSettlement(_ctx: TenantContext, settlement: Settlement, items: SettlementItemInput[], audit?: AuditEntry) {
+    // A concurrent settlement may have settled some rows already; fail
+    // rather than paying the same COD out twice.
     for (const item of items) {
       const s = this.state.shipments.get(item.shipmentId);
-      if (s) s.settled = true;
+      if (!s || s.settled)
+        throw domainErr(409, "Some shipments were already settled; refresh and retry");
     }
+    for (const item of items) this.state.shipments.get(item.shipmentId)!.settled = true;
     this.state.settlements.push(clone(settlement));
     if (audit) this.state.audit.push(clone(audit));
   }

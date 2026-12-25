@@ -7,8 +7,9 @@ export function useProviders() {
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5000 } } }));
   const lang = useUi((s) => s.lang);
   useEffect(() => {
-    const saved = localStorage.getItem("wasel-lang") as Lang | null;
-    if (saved && saved !== lang) useUi.getState().setLang(saved);
+    const saved = localStorage.getItem("wasel-lang");
+    if ((saved === "en" || saved === "ar") && saved !== lang)
+      useUi.getState().setLang(saved as Lang);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {

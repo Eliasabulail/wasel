@@ -31,7 +31,9 @@ export function useDriverScreen() {
   async function act(action: Omit<QueuedAction, "clientEventId">) {
     const full: QueuedAction = { ...action, clientEventId: crypto.randomUUID() };
     if (offline) {
-      setQueue([...queue, full]);
+      // Read the live queue, not the render closure, so rapid actions
+      // cannot overwrite each other.
+      setQueue([...useUi.getState().queue, full]);
       setMsg(`${t(lang, "offline")} · ${queue.length + 1} ${t(lang, "queued")}`);
       setSheet("none");
       return;

@@ -1,10 +1,10 @@
 import { Logger } from "@nestjs/common";
-import { and, asc, eq, inArray, sql, SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql, SQL } from "drizzle-orm";
 import { drizzle, NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool, PoolConfig } from "pg";
 import { Currency, Role, ServiceType, ShipmentEvent, ShipmentStatus } from "@wasel/shared";
 import {
-  ApiKey, AuditEntry, CashCollection, ChangeTimeRequest, Handover,
+  ApiKey, AuditEntry, CashCollection, ChangeTimeRequest, domainErr, Handover,
   InternalShipment, Merchant, NotificationLog, PriceRule, Proof, Settlement,
   SyncConflict, Tenant, uid, User, Webhook, WebhookDelivery,
 } from "./domain";
@@ -524,8 +524,16 @@ export class PostgresRepository implements Repository {
         createdAt: new Date(handover.createdAt),
       });
       if (collectionIds.length) {
-        await tx.update(schema.cashCollections).set({ handoverId: handover.id })
-          .where(inArray(schema.cashCollections.id, collectionIds));
+        // Claim only still-unhanded collections of this tenant; a short
+        // count means a concurrent handover won — roll back (throw).
+        const claimed = await tx.update(schema.cashCollections)
+          .set({ handoverId: handover.id })
+          .where(and(inArray(schema.cashCollections.id, collectionIds),
+            isNull(schema.cashCollections.handoverId),
+            eq(schema.cashCollections.tenantId, handover.tenantId)))
+          .returning({ id: schema.cashCollections.id });
+        if (claimed.length !== collectionIds.length)
+          throw domainErr(409, "Some collections were already handed over; refresh and retry");
       }
     });
   }
@@ -574,8 +582,13 @@ export class PostgresRepository implements Repository {
           shipmentId: i.shipmentId, codMinor: i.codMinor, feeMinor: i.feeMinor,
           netMinor: i.codMinor - i.feeMinor,
         })));
-        await tx.update(schema.shipments).set({ settled: true })
-          .where(inArray(schema.shipments.id, items.map((i) => i.shipmentId)));
+        const marked = await tx.update(schema.shipments).set({ settled: true })
+          .where(and(inArray(schema.shipments.id, items.map((i) => i.shipmentId)),
+            eq(schema.shipments.settled, false),
+            eq(schema.shipments.tenantId, settlement.tenantId)))
+          .returning({ id: schema.shipments.id });
+        if (marked.length !== items.length)
+          throw domainErr(409, "Some shipments were already settled; refresh and retry");
       }
       if (audit) await tx.insert(schema.auditLog).values(auditValues(audit));
     });

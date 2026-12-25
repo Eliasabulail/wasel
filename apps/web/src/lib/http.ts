@@ -14,6 +14,8 @@ export class HttpError extends Error {
 
 export async function http<T>(path: string, token?: string | null, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
+    // Generous: the free API host can take ~a minute to wake from sleep.
+    signal: init?.signal ?? AbortSignal.timeout(120_000),
     ...init,
     headers: {
       "content-type": "application/json",
@@ -21,8 +23,13 @@ export async function http<T>(path: string, token?: string | null, init?: Reques
       ...(init?.headers ?? {}),
     },
   });
-  const data = (await res.json().catch(() => ({}))) as T & { message?: string };
-  if (!res.ok) throw new HttpError(data.message ?? `Request failed (${res.status})`, res.status);
+  const data = (await res.json().catch(() => ({}))) as T & { message?: string | string[] };
+  if (!res.ok) {
+    const message = Array.isArray(data.message)
+      ? data.message.join("; ")
+      : data.message ?? `Request failed (${res.status})`;
+    throw new HttpError(message, res.status);
+  }
   return data;
 }
 
