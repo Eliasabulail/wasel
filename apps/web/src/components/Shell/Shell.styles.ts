@@ -1,0 +1,17 @@
+export const styles = {
+  box: "mx-auto max-w-5xl px-3 pb-28 pt-3 sm:px-5",
+  noPrintRowCenterSpaceBetween: "no-print mb-3 flex items-center justify-between gap-2",
+  rowCenterRow: "flex min-h-[44px] items-center gap-2",
+  icon11: "h-11 w-11",
+  strongLargeTightTracking: "text-lg font-black tracking-tight",
+  coralText: "text-coral",
+  rowCenterRow2: "flex items-center gap-2",
+  pillWhiteCardShadow: "pill !bg-white shadow-card",
+  limePillShapeCentered: "grid h-11 w-11 shrink-0 place-items-center rounded-full bg-lime2 font-black text-navy shadow-card transition active:scale-[.97]",
+  cardBordered: "card mb-3 border-2 border-lime2",
+  noPrintNavyPillShape: "no-print fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-md items-stretch justify-between gap-1 rounded-full bg-navy p-1.5 shadow-nav",
+  icon5: "h-5 w-5",
+  pillShapeRowCenterCenterContent: "flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-xs font-bold transition active:scale-[.97]",
+  lime: "bg-lime2 text-navy",
+  fadedWhiteWhiteText: "text-white/85",
+} as const;
