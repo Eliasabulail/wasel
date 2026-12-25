@@ -91,7 +91,7 @@ export default function DriverPage() {
   });
 
   if (user?.role !== "driver")
-    return <Shell><div className="card"><p className="font-bold">Switch to a driver demo role (Yousef / Ahmad / Sami R.) to see today's stops.</p></div></Shell>;
+    return <Shell><div className="card"><p className="font-bold">{t(lang, "driverOnly")}</p></div></Shell>;
 
   return (
     <Shell>

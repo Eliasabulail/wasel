@@ -1,9 +1,9 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toMinor, type Currency, type Shipment } from "@wasel/shared";
-import { post } from "@/lib/api";
+import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell } from "@/components/Shell";
@@ -12,8 +12,12 @@ import { PackageIcon } from "@/components/icons";
 export default function NewShipmentPage() {
   const { lang, token, user } = useUi();
   const router = useRouter(); const qc = useQueryClient();
-  const [f, setF] = useState({ recipientName: "", recipientPhone: "", city: "Ramallah", area: "", landmark: "", notes: "", weightKg: "1", cod: "85", currency: "ILS" as Currency, serviceType: "standard", merchantId: "m-souqly", externalOrderId: "" });
+  const [f, setF] = useState({ recipientName: "", recipientPhone: "", city: "Ramallah", area: "", landmark: "", notes: "", weightKg: "1", cod: "", currency: "ILS" as Currency, serviceType: "standard", merchantId: "", externalOrderId: "" });
   const set = (k: string, v: string) => setF({ ...f, [k]: v });
+  const merchants = useQuery({
+    queryKey: ["merchants", user?.id], enabled: !!user && user.role !== "merchant",
+    queryFn: () => api<{ id: string; name: string }[]>("/v1/merchants", token),
+  });
   const create = useMutation({
     mutationFn: () => post<Shipment>("/v1/shipments", token, {
       ...f, zone: f.city, weightKg: Number(f.weightKg), codMinor: toMinor(Number(f.cod || 0), f.currency),
@@ -28,11 +32,15 @@ export default function NewShipmentPage() {
         {user?.role !== "merchant" && (
           <label><span className="label">{t(lang, "merchant")}</span>
             <select className="input" value={f.merchantId} onChange={(e) => set("merchantId", e.target.value)}>
-              <option value="m-souqly">Souqly</option><option value="m-toymarket">ToyMarket</option>
-            </select></label>
+              <option value="">{t(lang, "merchant")}…</option>
+              {(merchants.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            {merchants.data?.length === 0 && (
+              <span className="mt-1 block text-sm font-semibold text-coral">{t(lang, "noMerchantYet")}</span>
+            )}</label>
         )}
         <label><span className="label">External order ID</span>
-          <input className="input" dir="ltr" value={f.externalOrderId} onChange={(e) => set("externalOrderId", e.target.value)} placeholder="SOUQ-1234" /></label>
+          <input className="input" dir="ltr" value={f.externalOrderId} onChange={(e) => set("externalOrderId", e.target.value)} placeholder="ORDER-1234" /></label>
         <label><span className="label">{t(lang, "recipient")} *</span>
           <input className="input" required value={f.recipientName} onChange={(e) => set("recipientName", e.target.value)} /></label>
         <label><span className="label">{t(lang, "phone")} *</span>

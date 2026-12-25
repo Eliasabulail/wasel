@@ -19,6 +19,6 @@ async function bootstrap(): Promise<void> {
   SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
   const port = Number(process.env.PORT ?? process.env.API_PORT ?? 4000);
   await app.listen(port, "0.0.0.0");
-  new Logger("Bootstrap").log(`Wasel API on port ${port} (storage: ${process.env.DATABASE_URL ? "postgres (Supabase)" : "in-memory demo"}; Swagger at /docs)`);
+  new Logger("Bootstrap").log(`Wasel API on port ${port} (storage: ${process.env.DATABASE_URL ? "postgres (Supabase)" : "in-memory"}; Swagger at /docs)`);
 }
 void bootstrap();

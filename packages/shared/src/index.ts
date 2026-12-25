@@ -57,7 +57,7 @@ export interface ShipmentEvent {
   actorId: string; actorName: string; reason?: string;
   clientEventId?: string; createdAt: string;
 }
-export interface DemoUser {
+export interface SessionUser {
   id: string; tenantId: string; tenantName: string; name: string;
   email: string; role: Role; merchantId?: string; branch?: string;
 }

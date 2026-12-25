@@ -6,7 +6,7 @@ import { formatMoney, type Shipment } from "@wasel/shared";
 import { api, post } from "@/lib/api";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
-import { RoleSwitcher, Shell, StatusPill } from "@/components/Shell";
+import { Shell, StatusPill } from "@/components/Shell";
 import { ArrowIcon, CashIcon, PackageIcon, PhoneIcon, TruckIcon } from "@/components/icons";
 
 interface Board {
@@ -104,6 +104,12 @@ export default function BoardPage() {
                 </Link>
               </div>
             ))}
+            {b.needsYou.length === 0 && b.conflicts.length === 0 && (
+              <div className="card flex items-center gap-3 !p-3.5">
+                <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-lime2/40 text-navy"><PackageIcon /></span>
+                <span className="font-semibold text-navy/70">{t(lang, "allClear")}</span>
+              </div>
+            )}
             {b.conflicts.map((c) => (
               <div key={c.id} className="card border-2 border-coral !p-3 text-sm"><b>Sync conflict:</b> {c.detail}</div>
             ))}
@@ -111,7 +117,6 @@ export default function BoardPage() {
         </>
       )}
 
-      {user && !canBoard && <div className="card"><RoleSwitcher /></div>}
       {canBoard && (
         <Link href="/shipments/new" className="btn-coral mt-4 flex w-full text-base">{t(lang, "newShipment")}</Link>
       )}
@@ -169,11 +174,12 @@ export default function BoardPage() {
                 </span>
               </div>
             ))}
-            {shipments.data && shipments.data.items.length === 0 && <p className="card text-navy/50">{t(lang, "noData")}</p>}
+            {shipments.data && shipments.data.items.length === 0 && <p className="card text-navy/50">{t(lang, "noShipmentsYet")}</p>}
           </div>
 
           <h3 className="section-title"><TruckIcon className="h-5 w-5 text-navy/50" />{t(lang, "drivers")}</h3>
           <div className="grid gap-2 sm:grid-cols-3">
+            {drivers.data?.length === 0 && <p className="card text-navy/50 sm:col-span-3">{t(lang, "noData")}</p>}
             {(drivers.data ?? []).map((d) => (
               <div key={d.id} className="card">
                 <p className="flex items-center gap-2.5">
@@ -191,7 +197,7 @@ export default function BoardPage() {
               <summary className="cursor-pointer font-black">{t(lang, "importCsv")}</summary>
               <p className="mt-2 text-sm text-navy/60">Header: recipientName,recipientPhone,city,area,landmark,zone,weightKg,codMinor,currency,serviceType</p>
               <textarea className="input mt-2 h-28 font-mono text-sm" dir="ltr" value={csv} onChange={(e) => setCsv(e.target.value)}
-                placeholder={"recipientName,recipientPhone,city,codMinor\nOmar S.,+970599000000,Ramallah,8500"} />
+                placeholder={"recipientName,recipientPhone,city,codMinor\nCustomer Name,+970599000000,Ramallah,8500"} />
               <button className="btn-navy mt-2" onClick={() => importCsv.mutate()}>{t(lang, "importCsv")}</button>
             </details>
           )}

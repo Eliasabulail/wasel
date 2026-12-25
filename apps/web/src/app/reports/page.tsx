@@ -5,7 +5,7 @@ import { formatMoney, type Currency } from "@wasel/shared";
 import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
-import { RoleSwitcher, Shell } from "@/components/Shell";
+import { Shell } from "@/components/Shell";
 import { ChartIcon } from "@/components/icons";
 
 interface Reports {
@@ -19,22 +19,41 @@ interface Tenant { id: string; name: string; plan: string; branch: string; staff
 export default function ReportsPage() {
   const { lang, token, user } = useUi();
   const qc = useQueryClient();
-  const [invite, setInvite] = useState({ name: "", email: "", role: "driver" });
+  const [invite, setInvite] = useState({ name: "", email: "", role: "driver", password: "", tenantId: "" });
+  const [company, setCompany] = useState({ name: "", branch: "", ownerName: "", ownerEmail: "", ownerPassword: "" });
+  const [merchant, setMerchant] = useState({ name: "", contact: "", tenantId: "" });
   const [msg, setMsg] = useState("");
   const canReport = user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
   const reports = useQuery({ queryKey: ["reports", user?.id], enabled: !!canReport, queryFn: () => api<Reports>("/v1/reports", token) });
   const notifications = useQuery({ queryKey: ["notifications", user?.id], enabled: !!user, queryFn: () => api<{ id: string; channel: string; message: string; createdAt: string }[]>("/v1/notifications", token) });
   const tenants = useQuery({ queryKey: ["tenants", user?.id], enabled: !!user && ["platform_admin", "company_owner"].includes(user.role), queryFn: () => api<Tenant[]>("/v1/tenants", token) });
   const inviteMut = useMutation({
-    mutationFn: () => post<{ note: string }>("/v1/tenants/staff", token, invite),
-    onSuccess: (r) => { setMsg(r.note); qc.invalidateQueries(); }, onError: (e: Error) => setMsg(e.message),
+    mutationFn: () => post<{ note: string }>("/v1/tenants/staff", token,
+      { ...invite, tenantId: invite.tenantId || undefined }),
+    onSuccess: (r) => { setMsg(r.note); setInvite({ ...invite, password: "" }); qc.invalidateQueries(); },
+    onError: (e: Error) => setMsg(e.message),
   });
+  const companyMut = useMutation({
+    mutationFn: () => post<{ name: string }>("/v1/tenants", token, company),
+    onSuccess: (r) => {
+      setMsg(`Company created: ${r.name}`);
+      setCompany({ name: "", branch: "", ownerName: "", ownerEmail: "", ownerPassword: "" });
+      qc.invalidateQueries();
+    },
+    onError: (e: Error) => setMsg(e.message),
+  });
+  const merchantMut = useMutation({
+    mutationFn: () => post<{ name: string }>("/v1/merchants", token,
+      { ...merchant, tenantId: merchant.tenantId || undefined }),
+    onSuccess: (r) => { setMsg(`Merchant added: ${r.name}`); setMerchant({ name: "", contact: "", tenantId: "" }); qc.invalidateQueries(); },
+    onError: (e: Error) => setMsg(e.message),
+  });
+  const companies = (tenants.data ?? []).filter((tn) => tn.id !== "platform");
   const r = reports.data;
 
   return (
     <Shell>
       <h1 className="page-title flex items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-lime2"><ChartIcon /></span>{t(lang, "more")} · {t(lang, "reports")}</h1>
-      <div className="card mb-3"><RoleSwitcher /></div>
       {msg && <p className="msg-ok" role="status">{msg}</p>}
       {r && (
         <>
@@ -50,6 +69,7 @@ export default function ReportsPage() {
           </div>
           <h2 className="section-title">{t(lang, "drivers")}</h2>
           <div className="grid gap-2 sm:grid-cols-3">
+            {r.drivers.length === 0 && <p className="card text-navy/50 sm:col-span-3">{t(lang, "noData")}</p>}
             {r.drivers.map((d) => <div key={d.id} className="card"><p className="flex items-center gap-2.5"><span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-navy font-black text-lime2">{d.name.charAt(0)}</span><b>{d.name}</b></p>
               <p className="text-sm text-navy/60">{d.deliveredToday} {t(lang, "delivered")} · {d.activeStops} active</p>
               <p className="text-sm font-bold">{t(lang, "cashHeld")}: {Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as Currency, lang)).join(" · ") || "₪ 0"}</p></div>)}
@@ -63,24 +83,59 @@ export default function ReportsPage() {
         </>
       )}
 
-      {(tenants.data ?? []).map((tn) => (
-        <section key={tn.id} className="card mt-4">
-          <b>{tn.name}</b> · {tn.branch} · plan {tn.plan}
-          <p className="mt-1 text-sm text-navy/60">Merchants: {tn.merchants.map((m) => m.name).join(", ") || "—"}</p>
-          <ul className="mt-2 space-y-1 text-sm">
-            {tn.staff.map((s) => <li key={s.id} className="flex justify-between gap-2"><span>{s.name}</span><span className="text-navy/50">{s.role.replaceAll("_", " ")} · {s.email}</span></li>)}
-          </ul>
-        </section>
-      ))}
       {user && ["company_owner", "platform_admin"].includes(user.role) && (
-        <form className="card mt-3 grid gap-2 sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); inviteMut.mutate(); }}>
-          <input className="input" placeholder="Name" required value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} />
-          <input className="input" dir="ltr" placeholder="email@company.ps" required value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} />
-          <select className="input" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}>
-            {["dispatcher", "accountant", "driver", "company_owner"].map((x) => <option key={x}>{x}</option>)}
-          </select>
-          <button className="btn-navy">Invite staff</button>
-        </form>
+        <>
+          <h2 className="section-title">{t(lang, "companies")}</h2>
+          {companies.length === 0 && <p className="card text-navy/50">{t(lang, "noCompaniesYet")}</p>}
+          {companies.map((tn) => (
+            <section key={tn.id} className="card mt-3">
+              <b>{tn.name}</b> · {tn.branch} · plan {tn.plan}
+              <p className="mt-1 text-sm text-navy/60">{t(lang, "merchant")}: {tn.merchants.map((m) => m.name).join(", ") || "—"}</p>
+              <ul className="mt-2 space-y-1 text-sm">
+                {tn.staff.map((st) => <li key={st.id} className="flex justify-between gap-2"><span>{st.name}</span><span className="text-navy/50">{st.role.replaceAll("_", " ")} · {st.email}</span></li>)}
+              </ul>
+            </section>
+          ))}
+          {user.role === "platform_admin" && (
+            <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); companyMut.mutate(); }}>
+              <h3 className="font-black sm:col-span-2">{t(lang, "createCompany")}</h3>
+              <input className="input" placeholder={t(lang, "companyName")} required value={company.name} onChange={(e) => setCompany({ ...company, name: e.target.value })} />
+              <input className="input" placeholder={t(lang, "branch")} value={company.branch} onChange={(e) => setCompany({ ...company, branch: e.target.value })} />
+              <input className="input" placeholder={t(lang, "ownerName")} value={company.ownerName} onChange={(e) => setCompany({ ...company, ownerName: e.target.value })} />
+              <input className="input" dir="ltr" type="email" placeholder={t(lang, "ownerEmail")} value={company.ownerEmail} onChange={(e) => setCompany({ ...company, ownerEmail: e.target.value })} />
+              <input className="input" dir="ltr" type="password" autoComplete="new-password" placeholder={t(lang, "initialPassword")} minLength={8} value={company.ownerPassword} onChange={(e) => setCompany({ ...company, ownerPassword: e.target.value })} />
+              <button className="btn-lime" disabled={companyMut.isPending}>{t(lang, "createCompany")}</button>
+            </form>
+          )}
+          <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); merchantMut.mutate(); }}>
+            <h3 className="font-black sm:col-span-2">{t(lang, "addMerchant")}</h3>
+            {user.role === "platform_admin" && (
+              <select className="input" required value={merchant.tenantId} onChange={(e) => setMerchant({ ...merchant, tenantId: e.target.value })}>
+                <option value="">{t(lang, "companies")}…</option>
+                {companies.map((tn) => <option key={tn.id} value={tn.id}>{tn.name}</option>)}
+              </select>
+            )}
+            <input className="input" placeholder={t(lang, "merchantName")} required value={merchant.name} onChange={(e) => setMerchant({ ...merchant, name: e.target.value })} />
+            <input className="input" placeholder={t(lang, "contact")} value={merchant.contact} onChange={(e) => setMerchant({ ...merchant, contact: e.target.value })} />
+            <button className="btn-navy" disabled={merchantMut.isPending}>{t(lang, "addMerchant")}</button>
+          </form>
+          <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); inviteMut.mutate(); }}>
+            <h3 className="font-black sm:col-span-2">{t(lang, "inviteStaff")}</h3>
+            {user.role === "platform_admin" && (
+              <select className="input" value={invite.tenantId} onChange={(e) => setInvite({ ...invite, tenantId: e.target.value })}>
+                <option value="">{t(lang, "companies")}…</option>
+                {companies.map((tn) => <option key={tn.id} value={tn.id}>{tn.name}</option>)}
+              </select>
+            )}
+            <input className="input" placeholder="Name" required value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} />
+            <input className="input" dir="ltr" type="email" placeholder="email@company.ps" required value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} />
+            <select className="input" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}>
+              {["dispatcher", "accountant", "driver", "company_owner"].map((x) => <option key={x}>{x}</option>)}
+            </select>
+            <input className="input" dir="ltr" type="password" autoComplete="new-password" placeholder={t(lang, "initialPassword")} required minLength={8} value={invite.password} onChange={(e) => setInvite({ ...invite, password: e.target.value })} />
+            <button className="btn-navy" disabled={inviteMut.isPending}>{t(lang, "inviteStaff")}</button>
+          </form>
+        </>
       )}
 
       <h2 className="section-title">{t(lang, "notifications")}</h2>

@@ -16,11 +16,12 @@ export default function CashPage() {
   const { lang, token, user } = useUi();
   const qc = useQueryClient();
   const [received, setReceived] = useState<Record<string, string>>({});
-  const [merchantId, setMerchantId] = useState("m-souqly");
+  const [merchantId, setMerchantId] = useState("");
   const [msg, setMsg] = useState("");
   const handovers = useQuery({ queryKey: ["handovers", user?.id], enabled: !!user, queryFn: () => api<Handover[]>("/v1/handovers", token) });
   const settlements = useQuery({ queryKey: ["settlements", user?.id], enabled: !!user, queryFn: () => api<Settlement[]>("/v1/settlements", token) });
   const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: !!user, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
+  const merchants = useQuery({ queryKey: ["merchants", user?.id], enabled: !!user, queryFn: () => api<{ id: string; name: string }[]>("/v1/merchants", token) });
   const done = (m: string) => { qc.invalidateQueries(); setMsg(m); };
   const approve = useMutation({
     mutationFn: (h: Handover) => post(`/v1/handovers/${h.id}/approve`, token, {
@@ -87,9 +88,10 @@ export default function CashPage() {
       {canApprove && (
         <div className="card mb-3 flex flex-wrap gap-2">
           <select className="input !w-auto flex-1" value={merchantId} onChange={(e) => setMerchantId(e.target.value)}>
-            <option value="m-souqly">Souqly</option><option value="m-toymarket">ToyMarket</option>
+            <option value="">{t(lang, "merchant")}…</option>
+            {(merchants.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
-          <button className="btn-navy" onClick={() => settle.mutate()}>{t(lang, "generate")} ILS</button>
+          <button className="btn-navy" disabled={!merchantId} onClick={() => settle.mutate()}>{t(lang, "generate")} ILS</button>
         </div>
       )}
       <div className="space-y-2">

@@ -49,3 +49,9 @@ export const StoreIcon = ({ className = "h-5 w-5" }: IconProps) => (
 export const ChartIcon = ({ className = "h-5 w-5" }: IconProps) => (
   <svg {...base} className={`shrink-0 ${className}`}><path d="M4 20V10M10 20V4M16 20v-8M22 20H2" /></svg>
 );
+export const LockIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><rect x="4.5" y="10.5" width="15" height="9.5" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 15v2" /></svg>
+);
+export const UserIcon = ({ className = "h-5 w-5" }: IconProps) => (
+  <svg {...base} className={`shrink-0 ${className}`}><circle cx="12" cy="8" r="3.6" /><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" /></svg>
+);

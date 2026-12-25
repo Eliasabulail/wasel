@@ -1,6 +1,6 @@
-import { createHash, createHmac, randomBytes } from "crypto";
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "crypto";
 import {
-  Currency, DemoUser, FAILURE_REASONS, FailureReason, MAX_ATTEMPTS_DEFAULT,
+  Currency, SessionUser, FAILURE_REASONS, FailureReason, MAX_ATTEMPTS_DEFAULT,
   Role, ServiceType, Shipment, ShipmentEvent, ShipmentStatus, TRANSITIONS,
 } from "@wasel/shared";
 
@@ -10,12 +10,38 @@ export class DomainError extends Error {
 const err = (s: number, m: string) => new DomainError(s, m);
 export const uid = (p: string) => `${p}_${randomBytes(8).toString("hex")}`;
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+/** Salted scrypt password hashing: scrypt$N$r$p$saltB64$hashB64.
+ *  Legacy unsalted SHA-256 hashes (pre-2026-12-25 demo accounts) still
+ *  verify so existing database users are not locked out; login rehashes. */
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16);
+  const hash = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
+  return `scrypt$16384$8$1$${salt.toString("base64")}$${hash.toString("base64")}`;
+}
+export function verifyPassword(password: string, stored: string): boolean {
+  try {
+    if (stored.startsWith("scrypt$")) {
+      const [, n, r, p, saltB64, hashB64] = stored.split("$");
+      const expected = Buffer.from(hashB64!, "base64");
+      const actual = scryptSync(password, Buffer.from(saltB64!, "base64"),
+        expected.length, { N: Number(n), r: Number(r), p: Number(p) });
+      return actual.length === expected.length && timingSafeEqual(actual, expected);
+    }
+    if (/^[0-9a-f]{64}$/.test(stored)) {
+      const a = Buffer.from(sha256(password), "hex");
+      const b = Buffer.from(stored, "hex");
+      return timingSafeEqual(a, b);
+    }
+  } catch { return false; }
+  return false;
+}
+export const isLegacyPasswordHash = (stored: string) => /^[0-9a-f]{64}$/.test(stored);
 export const signPayload = (secret: string, body: string) =>
   "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
 
 export interface Tenant { id: string; name: string; plan: string; branch: string; maxAttempts: number; brandingColor: string }
 export interface Merchant { id: string; tenantId: string; name: string; contact: string }
-export interface User extends DemoUser { passwordHash: string }
+export interface User extends SessionUser { passwordHash: string }
 export interface PriceRule { id: string; tenantId: string; zone: string; serviceType: ServiceType; baseFeeMinor: number; perKgMinor: number; currency: Currency }
 export interface CashCollection { id: string; tenantId: string; shipmentId: string; driverId: string; amountMinor: number; currency: Currency; expectedMinor: number; differenceMinor: number; handoverId?: string; createdAt: string }
 export interface Handover { id: string; tenantId: string; driverId: string; driverName: string; date: string; currency: Currency; expectedMinor: number; receivedMinor?: number; differenceMinor?: number; status: "pending" | "approved" | "rejected"; approverName?: string; createdAt: string }
@@ -76,7 +102,7 @@ export function settlementTotals(shipments: InternalShipment[], currency: Curren
   return { codMinor, feesMinor, netMinor: codMinor - feesMinor, shipmentIds: rows.map((s) => s.id) };
 }
 
-export function requireRole(user: DemoUser, roles: Role[]): void {
+export function requireRole(user: SessionUser, roles: Role[]): void {
   if (user.role === "platform_admin") return;
   if (!roles.includes(user.role)) throw err(403, `Role ${user.role} cannot do this`);
 }

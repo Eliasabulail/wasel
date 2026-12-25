@@ -1,7 +1,7 @@
 # Deploying Wasel واصل (deployed 24 Dec 2026)
 
 Same pattern as Souqly/ToyMarket: web on Vercel, API on Render.
-**Live (private test):** web https://wasel-sage.vercel.app · API https://wasel-api-9ozs.onrender.com · repo https://github.com/Eliasabulail/wasel (public, demo passwords visible — do not share the live URL publicly).
+**Live (private test):** web https://wasel-sage.vercel.app · API https://wasel-api-9ozs.onrender.com · repo https://github.com/Eliasabulail/wasel (public — no credentials in the repo; admin login comes from Render env vars only).
 
 ## API on Render
 
@@ -10,9 +10,18 @@ Same pattern as Souqly/ToyMarket: web on Vercel, API on Render.
 3. Set `WEB_ORIGIN` to the Vercel web origin (no trailing slash) after step below,
    then redeploy.
 
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` on the `wasel-api` service (declared
+in `render.yaml`, values only in Render — never in the repo or chat). On
+boot the API creates/promotes that platform admin; an existing account's
+password is never reset by a redeploy. Without these vars and with no
+users, login fails closed. Change the initial password in-app
+(Settings → Change password) right after first login.
+
 Free tier notes: the service sleeps after ~15 min idle (~1 min wake). With
-`DATABASE_URL` set (below) data persists across restarts; without it the API
-falls back to in-memory demo data that resets on every restart/sleep.
+`DATABASE_URL` set (below) data persists across restarts; without it the
+API runs in-memory and resets on every restart/sleep (the admin
+re-bootstraps from env, so a changed password reverts to the env value
+until the database is wired).
 
 ## Database on Supabase (Postgres)
 
@@ -32,11 +41,12 @@ falls back to in-memory demo data that resets on every restart/sleep.
      service-role key in the web app.
 4. Redeploy the API. On first boot it applies the SQL migrations in
    `apps/api/db/migrations/` (tracked in `schema_migrations`, safe to
-   re-run), seeds the demo data because `tenants` is empty, and logs
-   whether row-level security is active. Check `GET /health` — `storage`
-   should read `postgres (Supabase)`.
-5. Demo logins keep working against the seeded database (same accounts).
-   Before a real pilot, replace demo auth and remove/rotate seeded data.
+   re-run), seeds nothing, bootstraps the platform admin from
+   `ADMIN_EMAIL`/`ADMIN_PASSWORD`, and logs whether row-level security is
+   active. Check `GET /health` — `storage` should read
+   `postgres (Supabase)`.
+5. Log in as the admin, change the password, then create the first
+   company (More → Create company) with its owner account.
 
 Security notes:
 
@@ -65,9 +75,9 @@ Security notes:
 
 ## Before any public launch
 
-- Replace demo auth (`demo1234` accounts are public knowledge in this repo)
-  with Supabase Auth; remove the demo role switcher.
-- Provision Supabase and set `DATABASE_URL` (above), then remove seeded
-  demo data/accounts before onboarding a real company.
+- Provision Supabase and set `DATABASE_URL` (above) so data and password
+  changes persist across restarts; consider Supabase Auth later.
+- Change the admin initial password in-app and rotate `ADMIN_PASSWORD`
+  in Render afterwards (it is only a bootstrap value).
 - Rotate/issue real merchant API keys and webhook secrets.
 - Lahza merchant approval for subscription billing (pilot can invoice manually).

@@ -36,10 +36,11 @@ export default function MerchantPage() {
         <h1 className="page-title !mb-0 flex flex-1 items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-navy text-lime2"><StoreIcon /></span>{t(lang, "merchant")}{user?.role === "merchant" ? ` · ${user.name}` : ""}</h1>
         <Link href="/shipments/new" className="btn-coral !py-2">{t(lang, "newShipment")}</Link>
       </div>
-      {user?.role !== "merchant" && <p className="card mb-3 text-sm">Switch to Souqly or ToyMarket demo role to see the merchant-only view. Staff see all merchants here.</p>}
+      {user?.role !== "merchant" && <p className="card mb-3 text-sm">{t(lang, "merchantStaffNote")}</p>}
       {msg && <p className="msg-ok break-all" role="status">{msg}</p>}
 
       <div className="space-y-2">
+        {shipments.data?.items.length === 0 && <p className="card text-navy/50">{t(lang, "noShipmentsYet")}</p>}
         {(shipments.data?.items ?? []).map((s) => (
           <Link key={s.id} href={`/shipments/${s.id}`} className="card flex items-center gap-3 !p-3">
             <span className="flex-1"><b>{s.trackingNumber}</b> <StatusPill status={s.status} />

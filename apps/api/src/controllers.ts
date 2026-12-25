@@ -23,13 +23,20 @@ export class HealthController {
 @Controller("v1/auth")
 export class AuthController {
   constructor(private svc: DeliveryService) {}
-  @Get("demo-users") demoUsers() { return wrap(() => this.svc.demoUsers()); }
   @Post("login") login(@Body() b: { email: string; password: string }) {
     return wrap(() => this.svc.login(b.email ?? "", b.password ?? ""));
   }
   @ApiBearerAuth()
   @Get("me") me(@Headers("authorization") auth?: string) {
     return wrap(() => this.svc.authenticate(auth));
+  }
+  @ApiBearerAuth()
+  @Post("change-password")
+  changePassword(@Headers("authorization") auth: string,
+    @Body() b: { currentPassword: string; newPassword: string; confirmPassword: string }) {
+    return wrap(async () => this.svc.changePassword(
+      await this.svc.authenticate(auth), auth,
+      b.currentPassword ?? "", b.newPassword ?? "", b.confirmPassword ?? ""));
   }
 }
 
@@ -46,12 +53,23 @@ export class V1Controller {
   @Get("notifications") notifications(@Headers("authorization") a?: string) { return wrap(async () => this.svc.notifications(await this.user(a))); }
   @Get("reports") reports(@Headers("authorization") a?: string) { return wrap(async () => this.svc.reports(await this.user(a))); }
   @Get("tenants") tenants(@Headers("authorization") a?: string) { return wrap(async () => this.svc.tenants(await this.user(a))); }
-  @Post("tenants") createTenant(@Headers("authorization") a: string, @Body() b: { name: string; branch?: string }) {
-    return wrap(async () => this.svc.createTenant(await this.user(a), b.name, b.branch ?? ""));
+  @Post("tenants") createTenant(@Headers("authorization") a: string,
+    @Body() b: { name: string; branch?: string; ownerName?: string; ownerEmail?: string; ownerPassword?: string }) {
+    return wrap(async () => this.svc.createTenant(await this.user(a), b));
   }
   @Post("tenants/staff") invite(@Headers("authorization") a: string, @Body() b: never) {
-    const body = b as { name: string; email: string; role: never };
-    return wrap(async () => this.svc.inviteStaff(await this.user(a), body.name, body.email, body.role));
+    const body = b as { name: string; email: string; role: never; password: string; tenantId?: string; merchantId?: string };
+    return wrap(async () => this.svc.inviteStaff(
+      await this.user(a), body.name, body.email, body.role,
+      body.password ?? "", body.tenantId, body.merchantId));
+  }
+  @Get("merchants") merchants(@Headers("authorization") a?: string) {
+    return wrap(async () => this.svc.merchants(await this.user(a)));
+  }
+  @Post("merchants") createMerchant(@Headers("authorization") a: string,
+    @Body() b: { name: string; contact?: string; tenantId?: string }) {
+    return wrap(async () => this.svc.createMerchant(
+      await this.user(a), b.name ?? "", b.contact ?? "", b.tenantId));
   }
 
   @Get("shipments") list(@Headers("authorization") a: string, @Headers("x-api-key") k: string, @Query() q: Record<string, string>) {
@@ -94,12 +112,12 @@ export class V1Controller {
   }
 
   @Get("merchant/api-keys") apiKeys(@Headers("authorization") a?: string) { return wrap(async () => this.svc.listApiKeys(await this.user(a))); }
-  @Post("merchant/api-keys") createApiKey(@Headers("authorization") a: string, @Body() b: { label?: string }) {
-    return wrap(async () => this.svc.createApiKey(await this.user(a), b.label ?? ""));
+  @Post("merchant/api-keys") createApiKey(@Headers("authorization") a: string, @Body() b: { label?: string; merchantId?: string }) {
+    return wrap(async () => this.svc.createApiKey(await this.user(a), b.label ?? "", b.merchantId));
   }
   @Get("merchant/webhooks") webhooks(@Headers("authorization") a?: string) { return wrap(async () => this.svc.webhookInfo(await this.user(a))); }
-  @Post("merchant/webhooks") setWebhook(@Headers("authorization") a: string, @Body() b: { url: string }) {
-    return wrap(async () => this.svc.setWebhook(await this.user(a), b.url ?? ""));
+  @Post("merchant/webhooks") setWebhook(@Headers("authorization") a: string, @Body() b: { url: string; merchantId?: string }) {
+    return wrap(async () => this.svc.setWebhook(await this.user(a), b.url ?? "", b.merchantId));
   }
 
   @Post("billing/webhook") billingWebhook() {

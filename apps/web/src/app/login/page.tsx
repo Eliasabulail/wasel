@@ -1,11 +1,15 @@
 "use client";
-import { Shell, RoleSwitcher } from "@/components/Shell";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { LoginForm, Shell } from "@/components/Shell";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 
 export default function LoginPage() {
-  const lang = useUi((s) => s.lang);
-  const user = useUi((s) => s.user);
+  const { lang, user, clearAuth } = useUi();
+  const router = useRouter();
+  const qc = useQueryClient();
   return (
     <Shell>
       <div className="mx-auto max-w-md">
@@ -22,7 +26,19 @@ export default function LoginPage() {
           </svg>
           <p className="mt-2 font-semibold text-white/70">{t(lang, "login")}</p>
         </div>
-        {user && <div className="card mt-3"><RoleSwitcher /></div>}
+        {user ? (
+          <div className="card mt-3 grid gap-3">
+            <p className="font-bold">{user.name} · {user.role.replaceAll("_", " ")}</p>
+            <p className="text-sm text-navy/60" dir="ltr">{user.email}</p>
+            <Link href="/settings" className="btn-navy w-full">{t(lang, "changePassword")}</Link>
+            <button className="btn-coral w-full"
+              onClick={() => { clearAuth(); qc.clear(); router.refresh(); }}>
+              {t(lang, "signOut")}
+            </button>
+          </div>
+        ) : (
+          <div className="card mt-3"><LoginForm /></div>
+        )}
       </div>
     </Shell>
   );

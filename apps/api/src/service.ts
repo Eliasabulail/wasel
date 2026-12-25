@@ -1,16 +1,17 @@
-import { Injectable, OnModuleInit, Optional } from "@nestjs/common";
+import { Injectable, Logger, OnModuleInit, Optional } from "@nestjs/common";
 import { randomBytes } from "crypto";
 import {
-  Currency, DemoUser, Role, ServiceType, ShipmentStatus,
+  Currency, SessionUser, Role, ServiceType, ShipmentStatus,
 } from "@wasel/shared";
 import {
-  AuditEntry, calculateFee, domainErr as err, InternalShipment,
-  NotificationLog, Proof, requireRole, settlementTotals, sha256, signPayload,
-  TransitionInput, uid, validateTransition,
+  AuditEntry, calculateFee, domainErr as err, hashPassword, InternalShipment,
+  isLegacyPasswordHash, NotificationLog, Proof, requireRole, settlementTotals,
+  sha256, signPayload, TransitionInput, uid, User, validateTransition,
+  verifyPassword,
 } from "./domain";
 import { createRepositoryFromEnv } from "./postgres-repository";
 import { PLATFORM, Repository, TenantContext } from "./repository";
-import { DEMO_PASSWORD } from "./store";
+import { defaultPriceRules, PLATFORM_TENANT } from "./store";
 
 export interface CreateShipmentInput {
   merchantId?: string; externalOrderId?: string; recipientName: string; recipientPhone: string;
@@ -22,7 +23,7 @@ export interface CreateShipmentInput {
 /** Tenant context for repository calls: platform admin sees all tenants
  *  (as before); everyone else is scoped to their own tenant, in SQL and
  *  in the row-level-security settings. */
-const ctxOf = (user: DemoUser): TenantContext =>
+const ctxOf = (user: SessionUser): TenantContext =>
   user.role === "platform_admin" ? PLATFORM : { tenantId: user.tenantId };
 
 @Injectable()
@@ -32,23 +33,110 @@ export class DeliveryService implements OnModuleInit {
   constructor(@Optional() repo?: Repository) {
     this.repo = repo ?? createRepositoryFromEnv();
   }
-  /** Nest boot: migrations + seed-if-empty when DATABASE_URL is set. */
-  async onModuleInit(): Promise<void> { await this.repo.init(); }
+  private log = new Logger("DeliveryService");
+  /** Nest boot: migrations (Postgres mode), then admin bootstrap from env.
+   *  No demo data is ever seeded. */
+  async onModuleInit(): Promise<void> {
+    await this.repo.init();
+    await this.bootstrapAdmin();
+  }
+
+  /**
+   * Create/promote the platform admin from ADMIN_EMAIL + ADMIN_PASSWORD.
+   * Idempotent: an existing account keeps its password (a password changed
+   * in-app is never reset by a restart/redeploy in Postgres mode; in
+   * in-memory mode state resets, so the env password applies again).
+   * Env unset + no users = fail closed: no login works, warning logged.
+   */
+  async bootstrapAdmin(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+    const email = env.ADMIN_EMAIL?.trim().toLowerCase();
+    const password = env.ADMIN_PASSWORD;
+    if (!email || !password) {
+      const users = await this.repo.listUsers(PLATFORM);
+      if (!users.length)
+        this.log.warn("ADMIN_EMAIL/ADMIN_PASSWORD not set and no users exist: " +
+          "login is disabled (fail closed). Set both env vars and restart.");
+      return;
+    }
+    if (!(await this.repo.getTenant(PLATFORM, PLATFORM_TENANT.id)))
+      await this.repo.insertTenant(PLATFORM, PLATFORM_TENANT);
+    const existing = await this.repo.getUserByEmail(PLATFORM, email);
+    if (existing) {
+      if (existing.role !== "platform_admin") {
+        existing.role = "platform_admin";
+        await this.repo.updateUser(PLATFORM, existing);
+        this.log.log("Existing ADMIN_EMAIL account promoted to platform admin (password unchanged).");
+      }
+      return;
+    }
+    await this.repo.insertUser(PLATFORM, {
+      id: uid("u"), tenantId: PLATFORM_TENANT.id, tenantName: PLATFORM_TENANT.name,
+      name: env.ADMIN_NAME?.trim() || "Platform Admin", email,
+      role: "platform_admin", branch: PLATFORM_TENANT.branch,
+      passwordHash: hashPassword(password),
+    });
+    this.log.log("Platform admin bootstrapped from ADMIN_EMAIL/ADMIN_PASSWORD.");
+  }
   storageLabel(): string { return this.repo.storageLabel; }
 
   // ---------- auth ----------
-  async demoUsers() {
-    return (await this.repo.listUsers(PLATFORM)).map(({ passwordHash: _p, ...u }) => u);
+  /** Simple per-account lockout: 10 consecutive failures lock for 5 minutes. */
+  private loginFailures = new Map<string, { count: number; lockedUntil: number }>();
+  private checkLockout(key: string): void {
+    const rec = this.loginFailures.get(key);
+    if (rec && rec.lockedUntil > Date.now())
+      throw err(429, "Too many failed attempts. Try again in a few minutes.");
+  }
+  private recordFailure(key: string): void {
+    const rec = this.loginFailures.get(key) ?? { count: 0, lockedUntil: 0 };
+    rec.count += 1;
+    if (rec.count >= 10) { rec.lockedUntil = Date.now() + 5 * 60_000; rec.count = 0; }
+    this.loginFailures.set(key, rec);
   }
   async login(email: string, password: string) {
-    const user = await this.repo.getUserByEmail(PLATFORM, email.toLowerCase());
-    if (!user || user.passwordHash !== sha256(password)) throw err(401, "Invalid email or password");
+    const key = email.trim().toLowerCase();
+    this.checkLockout(key);
+    const user = await this.repo.getUserByEmail(PLATFORM, key);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      this.recordFailure(key);
+      throw err(401, "Invalid email or password");
+    }
+    this.loginFailures.delete(key);
+    if (isLegacyPasswordHash(user.passwordHash)) {
+      user.passwordHash = hashPassword(password);
+      await this.repo.updateUser(PLATFORM, user);
+    }
     const token = randomBytes(24).toString("hex");
     await this.repo.insertSession(PLATFORM, sha256(token), user.id, user.tenantId);
     const { passwordHash: _p, ...safe } = user;
     return { token, user: safe };
   }
-  async authenticate(token?: string, apiKey?: string): Promise<DemoUser> {
+  /** Change own password. Other sessions are revoked; the current one stays. */
+  async changePassword(
+    user: SessionUser, currentToken: string | undefined,
+    currentPassword: string, newPassword: string, confirmPassword: string,
+  ) {
+    if (!newPassword || newPassword.length < 8)
+      throw err(422, "New password must be at least 8 characters");
+    if (newPassword !== confirmPassword)
+      throw err(422, "New password and confirmation do not match");
+    if (newPassword === currentPassword)
+      throw err(422, "New password must differ from the current password");
+    this.checkLockout(`change:${user.id}`);
+    const record = await this.repo.getUser(PLATFORM, user.id);
+    if (!record || !verifyPassword(currentPassword ?? "", record.passwordHash)) {
+      this.recordFailure(`change:${user.id}`);
+      throw err(401, "Current password is incorrect");
+    }
+    this.loginFailures.delete(`change:${user.id}`);
+    record.passwordHash = hashPassword(newPassword);
+    await this.repo.updateUser(PLATFORM, record);
+    const keep = currentToken
+      ? sha256(currentToken.replace(/^Bearer\s+/i, "")) : undefined;
+    await this.repo.deleteSessionsForUser(PLATFORM, user.id, keep);
+    return { ok: true };
+  }
+  async authenticate(token?: string, apiKey?: string): Promise<SessionUser> {
     if (apiKey) {
       const key = await this.repo.getApiKeyByHash(PLATFORM, sha256(apiKey));
       if (!key || key.revoked) throw err(401, "Invalid API key");
@@ -66,14 +154,14 @@ export class DeliveryService implements OnModuleInit {
   }
 
   // ---------- tenant-scoped access ----------
-  private async visibleShipments(user: DemoUser): Promise<InternalShipment[]> {
+  private async visibleShipments(user: SessionUser): Promise<InternalShipment[]> {
     let rows = await this.repo.listShipments(ctxOf(user));
     if (user.role !== "platform_admin") rows = rows.filter((s) => s.tenantId === user.tenantId);
     if (user.role === "merchant") rows = rows.filter((s) => s.merchantId === user.merchantId);
     if (user.role === "driver") rows = rows.filter((s) => s.driverId === user.id);
     return rows;
   }
-  private async getShipment(user: DemoUser, id: string): Promise<InternalShipment> {
+  private async getShipment(user: SessionUser, id: string): Promise<InternalShipment> {
     const s = await this.repo.getShipment(ctxOf(user), id);
     // Cross-tenant / other-merchant / other-driver access looks like "not found".
     if (!s || s.tenantId !== user.tenantId && user.role !== "platform_admin"
@@ -82,7 +170,7 @@ export class DeliveryService implements OnModuleInit {
       throw err(404, "Shipment not found");
     return s;
   }
-  private auditEntry(user: DemoUser, action: string, record: string): AuditEntry {
+  private auditEntry(user: SessionUser, action: string, record: string): AuditEntry {
     return { id: uid("aud"), tenantId: user.tenantId, actor: user.name, action, record, createdAt: new Date().toISOString() };
   }
   private notificationsFor(s: InternalShipment, message: string): NotificationLog[] {
@@ -94,7 +182,7 @@ export class DeliveryService implements OnModuleInit {
     }));
   }
   private eventFor(
-    user: DemoUser, s: InternalShipment, from: ShipmentStatus | null,
+    user: SessionUser, s: InternalShipment, from: ShipmentStatus | null,
     to: ShipmentStatus, reason?: string, clientEventId?: string,
   ) {
     return {
@@ -104,7 +192,7 @@ export class DeliveryService implements OnModuleInit {
     };
   }
 
-  async listShipments(user: DemoUser, q: Record<string, string | undefined>) {
+  async listShipments(user: SessionUser, q: Record<string, string | undefined>) {
     let rows = (await this.visibleShipments(user)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (q.status) rows = rows.filter((s) => s.status === q.status);
     if (q.zone) rows = rows.filter((s) => s.zone === q.zone);
@@ -116,17 +204,46 @@ export class DeliveryService implements OnModuleInit {
     const page = rows.slice(start, start + limit);
     return { items: page.map(publicShipment), nextCursor: start + limit < rows.length ? page[page.length - 1]?.id : null, total: rows.length };
   }
-  async shipmentDetail(user: DemoUser, id: string) {
+  async shipmentDetail(user: SessionUser, id: string) {
     const s = await this.getShipment(user, id);
     return { ...publicShipment(s), proofCode: user.role === "driver" ? undefined : s.proofCode,
       events: await this.repo.listEvents(ctxOf(user), id) };
   }
 
-  async createShipment(user: DemoUser, input: CreateShipmentInput) {
+  /** Merchant for an action: own merchant for merchant users, the requested
+   *  one, or the only merchant in scope. Never a hard-coded demo merchant. */
+  private async resolveMerchantId(user: SessionUser, requested?: string): Promise<string> {
+    if (user.role === "merchant") return user.merchantId!;
+    if (requested) return requested;
+    const merchants = (await this.repo.listMerchants(ctxOf(user)))
+      .filter((m) => user.role === "platform_admin" || m.tenantId === user.tenantId);
+    if (merchants.length === 1) return merchants[0]!.id;
+    throw err(422, merchants.length
+      ? "merchantId is required (more than one merchant exists)"
+      : "No merchant exists yet — create a merchant first");
+  }
+  async merchants(user: SessionUser) {
+    return (await this.repo.listMerchants(ctxOf(user)))
+      .filter((m) => user.role === "platform_admin" || m.tenantId === user.tenantId
+        || m.id === user.merchantId);
+  }
+  async createMerchant(user: SessionUser, name: string, contact = "", tenantId?: string) {
+    requireRole(user, ["company_owner", "platform_admin"]);
+    if (!name?.trim()) throw err(422, "Merchant name is required");
+    const tid = user.role === "platform_admin" ? (tenantId ?? user.tenantId) : user.tenantId;
+    const tenant = await this.repo.getTenant(PLATFORM, tid);
+    if (!tenant || tenant.id === PLATFORM_TENANT.id)
+      throw err(422, "Create a company first, then add its merchants");
+    const merchant = { id: uid("m"), tenantId: tid, name: name.trim(), contact: contact.trim() };
+    await this.repo.insertMerchant(PLATFORM, merchant);
+    return merchant;
+  }
+
+  async createShipment(user: SessionUser, input: CreateShipmentInput) {
     requireRole(user, ["company_owner", "dispatcher", "merchant"]);
     if (!input.recipientName || !input.recipientPhone || !input.city)
       throw err(422, "recipientName, recipientPhone and city are required");
-    const merchantId = user.role === "merchant" ? user.merchantId! : input.merchantId ?? "m-souqly";
+    const merchantId = await this.resolveMerchantId(user, input.merchantId);
     const merchant = await this.repo.getMerchant(ctxOf(user), merchantId);
     if (!merchant || (user.role !== "platform_admin" && merchant.tenantId !== user.tenantId))
       throw err(422, "Unknown merchant for this company");
@@ -163,7 +280,7 @@ export class DeliveryService implements OnModuleInit {
     return publicShipment(s);
   }
 
-  async importCsv(user: DemoUser, csv: string) {
+  async importCsv(user: SessionUser, csv: string) {
     requireRole(user, ["company_owner", "dispatcher", "merchant"]);
     const lines = csv.trim().split(/\r?\n/).filter(Boolean);
     if (lines.length < 2) throw err(422, "CSV needs a header row and at least one data row");
@@ -189,7 +306,7 @@ export class DeliveryService implements OnModuleInit {
     return { created, errors };
   }
 
-  async updateShipment(user: DemoUser, id: string, patch: Partial<CreateShipmentInput>) {
+  async updateShipment(user: SessionUser, id: string, patch: Partial<CreateShipmentInput>) {
     requireRole(user, ["company_owner", "dispatcher", "merchant"]);
     const s = await this.getShipment(user, id);
     if (!["created", "assigned"].includes(s.status))
@@ -201,7 +318,7 @@ export class DeliveryService implements OnModuleInit {
     return publicShipment(s);
   }
 
-  async transition(user: DemoUser, id: string, input: TransitionInput) {
+  async transition(user: SessionUser, id: string, input: TransitionInput) {
     const s = await this.getShipment(user, id);
     if (user.role === "merchant" && input.to !== "cancelled") throw err(403, "Merchants can only cancel");
     if (user.role === "accountant") throw err(403, "Accountants do not change shipment status");
@@ -209,7 +326,7 @@ export class DeliveryService implements OnModuleInit {
   }
 
   async applyTransition(
-    user: DemoUser, s: InternalShipment, input: TransitionInput,
+    user: SessionUser, s: InternalShipment, input: TransitionInput,
   ): Promise<InternalShipment> {
     const tenant = (await this.repo.getTenant(ctxOf(user), s.tenantId))!;
     validateTransition(s, input, tenant.maxAttempts);
@@ -250,7 +367,7 @@ export class DeliveryService implements OnModuleInit {
     return s;
   }
 
-  async assign(user: DemoUser, shipmentIds: string[], driverId: string) {
+  async assign(user: SessionUser, shipmentIds: string[], driverId: string) {
     requireRole(user, ["company_owner", "dispatcher"]);
     const driver = await this.repo.getUser(ctxOf(user), driverId);
     if (!driver || driver.role !== "driver" || (user.role !== "platform_admin" && driver.tenantId !== user.tenantId))
@@ -277,7 +394,7 @@ export class DeliveryService implements OnModuleInit {
     return { results };
   }
 
-  async board(user: DemoUser) {
+  async board(user: SessionUser) {
     requireRole(user, ["company_owner", "dispatcher", "accountant"]);
     const rows = await this.visibleShipments(user);
     const count = (st: ShipmentStatus) => rows.filter((s) => s.status === st).length;
@@ -286,7 +403,8 @@ export class DeliveryService implements OnModuleInit {
     const waiting = count("created") + count("assigned");
     const unassigned = rows.filter((s) => s.status === "created");
     const failed = rows.filter((s) => s.status === "failed_attempt");
-    const handovers = (await this.repo.listHandovers(ctxOf(user))).filter((h) => h.status === "pending");
+    const handovers = (await this.repo.listHandovers(ctxOf(user)))
+      .filter((h) => h.status === "pending" && (user.role === "platform_admin" || h.tenantId === user.tenantId));
     return {
       tenantName: user.tenantName, branch: user.branch, total: rows.length,
       delivered, onRoad, waiting, failed: failed.length,
@@ -295,15 +413,17 @@ export class DeliveryService implements OnModuleInit {
         ...failed.slice(0, 3).map((s) => ({ kind: "failed", shipmentId: s.id, count: s.attempts, title: s.recipientName, detail: `${s.city} · ${s.driverName ?? ""}`, action: "No answer / retry" })),
         ...handovers.map((h) => ({ kind: "handover", handoverId: h.id, count: 0, title: "Cash handover", detail: `${h.driverName} · expected ${h.expectedMinor / 100} ${h.currency}`, action: "Approve" })),
       ],
-      conflicts: await this.repo.listSyncConflicts(ctxOf(user)),
+      conflicts: (await this.repo.listSyncConflicts(ctxOf(user)))
+        .filter((c) => user.role === "platform_admin" || c.tenantId === user.tenantId),
     };
   }
 
-  async drivers(user: DemoUser) {
+  async drivers(user: SessionUser) {
     const rows = await this.visibleShipments(user);
     const collections = await this.repo.listCollections(ctxOf(user));
     return (await this.repo.listUsers(ctxOf(user)))
-      .filter((u) => u.role === "driver")
+      .filter((u) => u.role === "driver"
+        && (user.role === "platform_admin" || u.tenantId === user.tenantId))
       .map((d) => ({
         id: d.id, name: d.name, email: d.email,
         activeStops: rows.filter((s) => s.driverId === d.id && ["assigned", "picked_up", "at_hub", "out_for_delivery"].includes(s.status)).length,
@@ -312,7 +432,7 @@ export class DeliveryService implements OnModuleInit {
       }));
   }
 
-  async driverStops(user: DemoUser) {
+  async driverStops(user: SessionUser) {
     requireRole(user, ["driver"]);
     const rows = (await this.visibleShipments(user))
       .filter((s) => ["assigned", "picked_up", "at_hub", "out_for_delivery", "failed_attempt"].includes(s.status))
@@ -325,7 +445,7 @@ export class DeliveryService implements OnModuleInit {
   }
 
   /** Offline sync: dedupe by clientEventId, flag conflicts, never overwrite. */
-  async sync(user: DemoUser, actions: (TransitionInput & { clientEventId: string; shipmentId: string; baseVersion?: number })[]) {
+  async sync(user: SessionUser, actions: (TransitionInput & { clientEventId: string; shipmentId: string; baseVersion?: number })[]) {
     requireRole(user, ["driver", "dispatcher", "company_owner"]);
     const results = [];
     for (const a of actions) {
@@ -364,7 +484,7 @@ export class DeliveryService implements OnModuleInit {
       brandingColor: tenant.brandingColor, status: s.status, city: s.city,
       recipientFirstName: s.recipientName.split(" ")[0],
       codMinor: s.codMinor, currency: s.currency, driverName: s.driverName,
-      driverPhone: s.driverId ? "+970590000000" : undefined,
+      driverPhone: undefined,
       deliveryCode: s.status === "out_for_delivery" ? s.proofCode : undefined,
       events,
     };
@@ -381,12 +501,12 @@ export class DeliveryService implements OnModuleInit {
   }
 
   // ---------- money ----------
-  async handovers(user: DemoUser) {
+  async handovers(user: SessionUser) {
     requireRole(user, ["company_owner", "dispatcher", "accountant", "driver"]);
     return (await this.repo.listHandovers(ctxOf(user)))
       .filter((h) => user.role !== "driver" || h.driverId === user.id);
   }
-  async createHandover(user: DemoUser, driverId: string, currency: Currency) {
+  async createHandover(user: SessionUser, driverId: string, currency: Currency) {
     requireRole(user, ["driver", "accountant", "company_owner", "dispatcher"]);
     const id = user.role === "driver" ? user.id : driverId;
     const driver = await this.repo.getUser(ctxOf(user), id);
@@ -402,7 +522,7 @@ export class DeliveryService implements OnModuleInit {
     await this.repo.insertHandover(ctxOf(user), h, cols.map((c) => c.id));
     return h;
   }
-  async approveHandover(user: DemoUser, id: string, receivedMinor: number, approve = true) {
+  async approveHandover(user: SessionUser, id: string, receivedMinor: number, approve = true) {
     requireRole(user, ["accountant", "company_owner"]);
     const h = await this.repo.getHandover(ctxOf(user), id);
     if (!h) throw err(404, "Handover not found");
@@ -414,11 +534,11 @@ export class DeliveryService implements OnModuleInit {
     await this.repo.updateHandover(ctxOf(user), h, this.auditEntry(user, `handover.${h.status}`, h.id));
     return h;
   }
-  async settlements(user: DemoUser) {
+  async settlements(user: SessionUser) {
     return (await this.repo.listSettlements(ctxOf(user)))
       .filter((s) => user.role !== "merchant" || s.merchantId === user.merchantId);
   }
-  async createSettlement(user: DemoUser, merchantId: string, currency: Currency) {
+  async createSettlement(user: SessionUser, merchantId: string, currency: Currency) {
     requireRole(user, ["accountant", "company_owner"]);
     const merchant = await this.repo.getMerchant(ctxOf(user), merchantId);
     if (!merchant || (user.role !== "platform_admin" && merchant.tenantId !== user.tenantId))
@@ -440,30 +560,32 @@ export class DeliveryService implements OnModuleInit {
   }
 
   // ---------- merchant integrations ----------
-  async createApiKey(user: DemoUser, label: string) {
-    requireRole(user, ["merchant", "company_owner"]);
-    const merchantId = user.role === "merchant" ? user.merchantId! : "m-souqly";
+  async createApiKey(user: SessionUser, label: string, requestedMerchantId?: string) {
+    requireRole(user, ["merchant", "company_owner", "platform_admin"]);
+    const merchantId = await this.resolveMerchantId(user, requestedMerchantId);
     const raw = "wasel_live_" + randomBytes(18).toString("hex");
-    const key = { id: uid("key"), tenantId: user.tenantId, merchantId, label: label || "API key", keyHash: sha256(raw), prefix: raw.slice(0, 14), createdAt: new Date().toISOString(), revoked: false };
+    const merchant = await this.repo.getMerchant(PLATFORM, merchantId);
+    const key = { id: uid("key"), tenantId: merchant?.tenantId ?? user.tenantId, merchantId, label: label || "API key", keyHash: sha256(raw), prefix: raw.slice(0, 14), createdAt: new Date().toISOString(), revoked: false };
     await this.repo.insertApiKey(ctxOf(user), key);
     return { id: key.id, label: key.label, prefix: key.prefix, apiKey: raw, note: "Shown once. Only a hash is stored." };
   }
-  async listApiKeys(user: DemoUser) {
+  async listApiKeys(user: SessionUser) {
     return (await this.repo.listApiKeys(ctxOf(user)))
       .filter((k) => user.role !== "merchant" || k.merchantId === user.merchantId)
       .map(({ keyHash: _h, ...k }) => k);
   }
-  async setWebhook(user: DemoUser, url: string) {
-    requireRole(user, ["merchant", "company_owner"]);
+  async setWebhook(user: SessionUser, url: string, requestedMerchantId?: string) {
+    requireRole(user, ["merchant", "company_owner", "platform_admin"]);
     if (!/^https?:\/\//.test(url)) throw err(422, "Webhook URL must start with http(s)://");
-    const merchantId = user.role === "merchant" ? user.merchantId! : "m-souqly";
+    const merchantId = await this.resolveMerchantId(user, requestedMerchantId);
+    const merchant = await this.repo.getMerchant(PLATFORM, merchantId);
     const hook = await this.repo.upsertWebhook(ctxOf(user), {
-      id: uid("whk"), tenantId: user.tenantId, merchantId, url,
+      id: uid("whk"), tenantId: merchant?.tenantId ?? user.tenantId, merchantId, url,
       secret: "whsec_" + randomBytes(12).toString("hex"), active: true,
     });
     return { url: hook.url, secret: hook.secret };
   }
-  async webhookInfo(user: DemoUser) {
+  async webhookInfo(user: SessionUser) {
     const merchantId = user.role === "merchant" ? user.merchantId : undefined;
     const webhooks = await this.repo.listWebhooks(ctxOf(user), merchantId);
     const deliveries = await this.repo.listWebhookDeliveries(ctxOf(user));
@@ -494,12 +616,12 @@ export class DeliveryService implements OnModuleInit {
     }
   }
 
-  async notifications(user: DemoUser) {
+  async notifications(user: SessionUser) {
     const ids = new Set((await this.visibleShipments(user)).map((s) => s.id));
     return (await this.repo.listNotifications(ctxOf(user)))
       .filter((n) => ids.has(n.shipmentId)).slice(-60).reverse();
   }
-  async reports(user: DemoUser) {
+  async reports(user: SessionUser) {
     requireRole(user, ["company_owner", "dispatcher", "accountant"]);
     const rows = await this.visibleShipments(user);
     const delivered = rows.filter((s) => s.status === "delivered").length;
@@ -517,9 +639,10 @@ export class DeliveryService implements OnModuleInit {
       unsettledByCurrency: sumByCurrency(collections),
     };
   }
-  async tenants(user: DemoUser) {
+  async tenants(user: SessionUser) {
     requireRole(user, ["platform_admin", "company_owner"]);
-    const tenants = await this.repo.listTenants(ctxOf(user));
+    const tenants = (await this.repo.listTenants(ctxOf(user)))
+      .filter((t) => user.role === "platform_admin" || t.id === user.tenantId);
     const users = await this.repo.listUsers(ctxOf(user));
     const merchants = await this.repo.listMerchants(ctxOf(user));
     return tenants.map((t) => ({
@@ -528,22 +651,70 @@ export class DeliveryService implements OnModuleInit {
       merchants: merchants.filter((m) => m.tenantId === t.id),
     }));
   }
-  async createTenant(user: DemoUser, name: string, branch: string) {
+  /** Platform admin creates a company plus its owner account and starter
+   *  price rules, so the company can operate immediately. */
+  async createTenant(
+    user: SessionUser,
+    input: { name: string; branch?: string; ownerName?: string; ownerEmail?: string; ownerPassword?: string },
+  ) {
     requireRole(user, ["platform_admin"]);
-    const t = { id: uid("t"), name, plan: "starter", branch: branch || "Main hub", maxAttempts: 3, brandingColor: "#141433" };
+    if (!input.name?.trim()) throw err(422, "Company name is required");
+    const t = {
+      id: uid("t"), name: input.name.trim(), plan: "starter",
+      branch: input.branch?.trim() || "Main hub", maxAttempts: 3, brandingColor: "#141433",
+    };
+    let owner: User | undefined;
+    if (input.ownerEmail) {
+      const email = input.ownerEmail.trim().toLowerCase();
+      if (await this.repo.getUserByEmail(PLATFORM, email))
+        throw err(422, "Owner email already in use");
+      if (!input.ownerPassword || input.ownerPassword.length < 8)
+        throw err(422, "Owner initial password must be at least 8 characters");
+      owner = {
+        id: uid("u"), tenantId: t.id, tenantName: t.name,
+        name: input.ownerName?.trim() || "Company Owner", email,
+        role: "company_owner", branch: t.branch,
+        passwordHash: hashPassword(input.ownerPassword),
+      };
+    }
     await this.repo.insertTenant(PLATFORM, t);
-    return t;
+    await this.repo.insertPriceRules(PLATFORM, defaultPriceRules(t.id));
+    if (owner) await this.repo.insertUser(PLATFORM, owner);
+    const { passwordHash: _p, ...safeOwner } = owner ?? ({} as User);
+    return { ...t, owner: owner ? safeOwner : undefined };
   }
-  async inviteStaff(user: DemoUser, name: string, email: string, role: Role) {
+  /** Create a staff/merchant login with an initial password set by the
+   *  inviter (share it privately; the user can change it in-app). */
+  async inviteStaff(
+    user: SessionUser, name: string, email: string, role: Role,
+    password: string, tenantId?: string, merchantId?: string,
+  ) {
     requireRole(user, ["company_owner", "platform_admin"]);
-    if (await this.repo.getUserByEmail(PLATFORM, email.toLowerCase()))
+    if (role === "platform_admin" && user.role !== "platform_admin")
+      throw err(403, "Only the platform admin can create platform admins");
+    if (!name?.trim() || !email?.trim()) throw err(422, "Name and email are required");
+    if (!password || password.length < 8)
+      throw err(422, "Initial password must be at least 8 characters");
+    if (await this.repo.getUserByEmail(PLATFORM, email.trim().toLowerCase()))
       throw err(422, "Email already in use");
-    const u = { id: uid("u"), tenantId: user.tenantId, tenantName: user.tenantName, name, email: email.toLowerCase(), role, branch: user.branch, passwordHash: sha256(DEMO_PASSWORD) };
+    const tid = user.role === "platform_admin" ? (tenantId ?? user.tenantId) : user.tenantId;
+    const tenant = await this.repo.getTenant(PLATFORM, tid);
+    if (!tenant) throw err(422, "Unknown company");
+    if (role === "merchant") {
+      const merchant = merchantId ? await this.repo.getMerchant(PLATFORM, merchantId) : undefined;
+      if (!merchant || merchant.tenantId !== tid)
+        throw err(422, "Merchant login needs a merchant of this company");
+    }
+    const u: User = {
+      id: uid("u"), tenantId: tid, tenantName: tenant.name, name: name.trim(),
+      email: email.trim().toLowerCase(), role, merchantId,
+      branch: tenant.branch, passwordHash: hashPassword(password),
+    };
     await this.repo.insertUser(PLATFORM, u);
     const { passwordHash: _p, ...safe } = u;
-    return { ...safe, note: `Demo invite: password is ${DEMO_PASSWORD} until real email invites (Supabase Auth) are wired.` };
+    return { ...safe, note: "Account created with the initial password you set. Share it privately; the user can change it in Settings." };
   }
-  async priceRules(user: DemoUser) {
+  async priceRules(user: SessionUser) {
     return (await this.repo.listPriceRules(ctxOf(user), user.tenantId))
       .filter((r) => r.currency === "ILS");
   }

@@ -22,8 +22,15 @@ services:
       # Exact Vercel web origin, e.g. https://wasel.vercel.app (no trailing slash).
       - key: WEB_ORIGIN
         sync: false
+      # Platform admin bootstrap (values only in Render, never in repo).
+      # Created/promoted on boot; existing password is never reset.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
       # Supabase Postgres: set DATABASE_URL to the transaction-pooler
-      # connection string (see DEPLOY.md). Blank = in-memory demo.
+      # connection string (see DEPLOY.md). Blank = in-memory (empty on
+      # every restart; admin re-bootstraps from the env vars above).
       - key: DATABASE_URL
         sync: false
       - key: SUPABASE_URL

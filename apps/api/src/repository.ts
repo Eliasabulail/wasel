@@ -4,7 +4,7 @@ import {
   InternalShipment, Merchant, NotificationLog, PriceRule, Proof, Settlement,
   SyncConflict, Tenant, User, Webhook, WebhookDelivery,
 } from "./domain";
-import { createSeedState, InMemoryState } from "./store";
+import { createEmptyState, InMemoryState } from "./store";
 
 /**
  * Tenant context for one repository call. The service layer always passes the
@@ -30,7 +30,7 @@ export interface SettlementItemInput { shipmentId: string; codMinor: number; fee
 
 /**
  * Data-access contract for the whole API. Two implementations:
- * InMemoryRepository (demo, default) and PostgresRepository (Supabase /
+ * InMemoryRepository (default, empty until admin bootstrap) and PostgresRepository (Supabase /
  * Postgres via Drizzle, when DATABASE_URL is set). Bundle methods
  * (saveShipmentChange, insertSettlement, ...) are atomic in Postgres.
  */
@@ -47,9 +47,12 @@ export interface Repository {
   getUser(ctx: TenantContext, id: string): Promise<User | undefined>;
   getUserByEmail(ctx: TenantContext, email: string): Promise<User | undefined>;
   insertUser(ctx: TenantContext, user: User): Promise<void>;
+  updateUser(ctx: TenantContext, user: User): Promise<void>;
 
   listMerchants(ctx: TenantContext): Promise<Merchant[]>;
   getMerchant(ctx: TenantContext, id: string): Promise<Merchant | undefined>;
+  insertMerchant(ctx: TenantContext, merchant: Merchant): Promise<void>;
+  insertPriceRules(ctx: TenantContext, rules: PriceRule[]): Promise<void>;
 
   listShipments(ctx: TenantContext): Promise<InternalShipment[]>;
   getShipment(ctx: TenantContext, id: string): Promise<InternalShipment | undefined>;
@@ -86,6 +89,8 @@ export interface Repository {
 
   getSessionUserId(ctx: TenantContext, tokenHash: string): Promise<string | undefined>;
   insertSession(ctx: TenantContext, tokenHash: string, userId: string, tenantId: string): Promise<void>;
+  /** Revoke every session of a user except, optionally, the current one. */
+  deleteSessionsForUser(ctx: TenantContext, userId: string, exceptTokenHash?: string): Promise<void>;
   hasClientEvent(ctx: TenantContext, clientEventId: string): Promise<boolean>;
   listSyncConflicts(ctx: TenantContext): Promise<SyncConflict[]>;
   insertSyncConflict(ctx: TenantContext, conflict: SyncConflict): Promise<void>;
@@ -93,14 +98,14 @@ export interface Repository {
 
 const clone = <T>(v: T): T => structuredClone(v);
 
-/** Demo repository: seeded in-memory state, resets on restart. */
+/** In-memory repository: starts empty, resets on restart. */
 export class InMemoryRepository implements Repository {
-  readonly storageLabel = "in-memory demo";
+  readonly storageLabel = "in-memory";
   state: InMemoryState;
-  private trackingSeq = 10500;
+  private trackingSeq = 10000;
 
-  constructor(state: InMemoryState = createSeedState()) { this.state = state; }
-  async init(): Promise<void> { /* already seeded */ }
+  constructor(state: InMemoryState = createEmptyState()) { this.state = state; }
+  async init(): Promise<void> { /* nothing to seed */ }
   async close(): Promise<void> { /* nothing to close */ }
 
   async listTenants() { return clone([...this.state.tenants.values()]); }
@@ -114,6 +119,9 @@ export class InMemoryRepository implements Repository {
     return u ? clone(u) : undefined;
   }
   async insertUser(_ctx: TenantContext, user: User) { this.state.users.set(user.id, clone(user)); }
+  async updateUser(_ctx: TenantContext, user: User) { this.state.users.set(user.id, clone(user)); }
+  async insertMerchant(_ctx: TenantContext, merchant: Merchant) { this.state.merchants.set(merchant.id, clone(merchant)); }
+  async insertPriceRules(_ctx: TenantContext, rules: PriceRule[]) { this.state.priceRules.push(...clone(rules)); }
 
   async listMerchants() { return clone([...this.state.merchants.values()]); }
   async getMerchant(_ctx: TenantContext, id: string) { const m = this.state.merchants.get(id); return m ? clone(m) : undefined; }
@@ -215,6 +223,10 @@ export class InMemoryRepository implements Repository {
   async getSessionUserId(_ctx: TenantContext, tokenHash: string) { return this.state.tokens.get(tokenHash); }
   async insertSession(_ctx: TenantContext, tokenHash: string, userId: string) {
     this.state.tokens.set(tokenHash, userId);
+  }
+  async deleteSessionsForUser(_ctx: TenantContext, userId: string, exceptTokenHash?: string) {
+    for (const [hash, uid] of this.state.tokens)
+      if (uid === userId && hash !== exceptTokenHash) this.state.tokens.delete(hash);
   }
   async hasClientEvent(_ctx: TenantContext, clientEventId: string) {
     return this.state.processedClientEvents.has(clientEventId);

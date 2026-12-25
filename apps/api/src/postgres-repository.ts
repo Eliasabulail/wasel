@@ -11,7 +11,7 @@ import {
 import {
   InMemoryRepository, Repository, SettlementItemInput, ShipmentChange, TenantContext,
 } from "./repository";
-import { runMigrations, seedIfEmpty } from "./db/migrate";
+import { runMigrations } from "./db/migrate";
 import * as schema from "./db/schema";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -47,10 +47,10 @@ export function poolConfigForUrl(databaseUrl: string): PoolConfig {
 }
 
 export function storageLabelForEnv(env: NodeJS.ProcessEnv = process.env): string {
-  return env.DATABASE_URL ? "postgres (Supabase)" : "in-memory demo";
+  return env.DATABASE_URL ? "postgres (Supabase)" : "in-memory";
 }
 
-/** DATABASE_URL set -> Postgres (Supabase); unset -> in-memory demo. */
+/** DATABASE_URL set -> Postgres (Supabase); unset -> in-memory (empty). */
 export function createRepositoryFromEnv(env: NodeJS.ProcessEnv = process.env): Repository {
   if (env.DATABASE_URL) return new PostgresRepository(env.DATABASE_URL);
   return new InMemoryRepository();
@@ -154,12 +154,11 @@ export class PostgresRepository implements Repository {
     this.db = drizzle(this.pool, { schema });
   }
 
-  /** Boot: apply migrations, seed demo data if the database is empty, then
-   *  probe whether SET ROLE wasel_app works for this connection. */
+  /** Boot: apply migrations (no data is seeded — the platform admin is
+   *  bootstrapped from env by the service), then probe SET ROLE wasel_app. */
   async init(): Promise<void> {
     const applied = await runMigrations(this.pool);
     if (applied.length) this.log.log(`Applied migrations: ${applied.join(", ")}`);
-    if (await seedIfEmpty(this.pool)) this.log.log("Seeded demo data into empty database");
     try {
       await this.db.transaction(async (tx) => {
         await tx.execute(sql`set local role wasel_app`);
@@ -294,6 +293,47 @@ export class PostgresRepository implements Repository {
         target: [schema.memberships.tenantId, schema.memberships.userId],
         set: { role: user.role, branchId, merchantId: user.merchantId ?? null },
       });
+    });
+  }
+
+  async updateUser(ctx: TenantContext, user: User) {
+    await this.run(ctx, async (tx) => {
+      await tx.update(schema.users).set({
+        name: user.name, email: user.email, passwordHash: user.passwordHash,
+      }).where(eq(schema.users.id, user.id));
+      await tx.insert(schema.memberships).values({
+        id: `mem-${user.id}`, tenantId: user.tenantId, userId: user.id,
+        role: user.role, merchantId: user.merchantId ?? null,
+      }).onConflictDoUpdate({
+        target: [schema.memberships.tenantId, schema.memberships.userId],
+        set: { role: user.role, merchantId: user.merchantId ?? null },
+      });
+    });
+  }
+  async insertMerchant(ctx: TenantContext, merchant: Merchant) {
+    await this.run(ctx, async (tx) => {
+      await tx.insert(schema.merchants).values({
+        id: merchant.id, tenantId: merchant.tenantId,
+        name: merchant.name, contact: merchant.contact,
+      }).onConflictDoNothing();
+    });
+  }
+  async insertPriceRules(ctx: TenantContext, rules: PriceRule[]) {
+    if (!rules.length) return;
+    await this.run(ctx, async (tx) => {
+      const zoneIdFor = (tenantId: string, zone: string) =>
+        `zone-${tenantId}-${zone.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      const zones = new Map<string, { id: string; tenantId: string; name: string }>();
+      for (const r of rules) {
+        const id = zoneIdFor(r.tenantId, r.zone);
+        zones.set(id, { id, tenantId: r.tenantId, name: r.zone });
+      }
+      await tx.insert(schema.zones).values([...zones.values()]).onConflictDoNothing();
+      await tx.insert(schema.priceRules).values(rules.map((r) => ({
+        id: r.id, tenantId: r.tenantId, zoneId: zoneIdFor(r.tenantId, r.zone),
+        zone: r.zone, serviceType: r.serviceType, currency: r.currency,
+        baseFeeMinor: r.baseFeeMinor, perKgMinor: r.perKgMinor,
+      }))).onConflictDoNothing();
     });
   }
 
@@ -658,6 +698,14 @@ export class PostgresRepository implements Repository {
         .onConflictDoUpdate({
           target: schema.authSessions.tokenHash, set: { tenantId, userId },
         });
+    });
+  }
+  async deleteSessionsForUser(ctx: TenantContext, userId: string, exceptTokenHash?: string) {
+    await this.run(ctx, async (tx) => {
+      await tx.delete(schema.authSessions).where(and(
+        eq(schema.authSessions.userId, userId),
+        exceptTokenHash ? sql`${schema.authSessions.tokenHash} <> ${exceptTokenHash}` : undefined,
+      ));
     });
   }
   async hasClientEvent(ctx: TenantContext, clientEventId: string) {

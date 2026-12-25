@@ -1,48 +1,65 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { DemoUser } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { SessionUser } from "@wasel/shared";
+import { post } from "@/lib/api";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
-import { BoardIcon, CashIcon, MoreIcon, TruckIcon } from "@/components/icons";
+import { BoardIcon, CashIcon, LockIcon, MoreIcon, TruckIcon, UserIcon } from "@/components/icons";
 
 export function useAuth() {
   const { token, user } = useUi();
   return { token, user };
 }
 
-export function RoleSwitcher() {
-  const { lang, user, setAuth } = useUi();
+/** Real email + password login. No demo accounts, no prefill. */
+export function LoginForm() {
+  const { lang, setAuth } = useUi();
   const qc = useQueryClient();
   const router = useRouter();
-  const { data: users } = useQuery({
-    queryKey: ["demo-users"],
-    queryFn: () => api<DemoUser[]>("/v1/auth/demo-users"),
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const login = useMutation({
+    mutationFn: () => post<{ token: string; user: SessionUser }>(
+      "/v1/auth/login", null, { email: email.trim(), password }),
+    onSuccess: (res) => {
+      setAuth(res.token, res.user);
+      qc.invalidateQueries();
+      router.push(res.user.role === "driver" ? "/driver"
+        : res.user.role === "merchant" ? "/merchant" : "/");
+    },
   });
-  async function switchTo(email: string) {
-    const res = await post<{ token: string; user: DemoUser }>("/v1/auth/login", null, { email, password: "demo1234" });
-    setAuth(res.token, res.user);
-    qc.invalidateQueries();
-    router.push(res.user.role === "driver" ? "/driver" : res.user.role === "merchant" ? "/merchant" : "/");
-  }
   return (
-    <label className="block">
-      <span className="label">{t(lang, "switchRole")} · {t(lang, "passwordNote")}</span>
-      <select className="input" value={user?.email ?? ""} onChange={(e) => switchTo(e.target.value)}>
-        <option value="" disabled>{t(lang, "login")}</option>
-        {(users ?? []).map((u) => (
-          <option key={u.id} value={u.email}>{u.name} — {u.role.replaceAll("_", " ")} ({u.tenantName})</option>
-        ))}
-      </select>
-    </label>
+    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); login.mutate(); }}>
+      <label>
+        <span className="label">{t(lang, "email")}</span>
+        <input className="input" dir="ltr" type="email" autoComplete="username" required
+          value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.ps" />
+      </label>
+      <label>
+        <span className="label">{t(lang, "password")}</span>
+        <input className="input" dir="ltr" type="password" autoComplete="current-password" required
+          value={password} onChange={(e) => setPassword(e.target.value)} />
+      </label>
+      {login.error && (
+        <p className="rounded-2xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700" role="alert">
+          {(login.error as Error).message}
+        </p>
+      )}
+      <button className="btn-lime w-full text-base" disabled={login.isPending}>
+        <LockIcon className="h-5 w-5" />{t(lang, "login")}
+      </button>
+    </form>
   );
 }
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { lang, setLang, user } = useUi();
+  const { lang, setLang, user, clearAuth } = useUi();
   const pathname = usePathname();
+  const router = useRouter();
+  const qc = useQueryClient();
   const tabs = [
     { href: "/", label: t(lang, "board"), Icon: BoardIcon },
     { href: "/driver", label: t(lang, "driverView"), Icon: TruckIcon },
@@ -61,17 +78,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </Link>
         <div className="flex items-center gap-2">
           <Link href="/merchant" className="pill hidden !bg-white shadow-card sm:inline-flex">{t(lang, "merchant")}</Link>
+          {user && (
+            <Link href="/settings" aria-label={t(lang, "settings")} className="pill !bg-white shadow-card">
+              <UserIcon className="h-5 w-5" /><span className="hidden sm:inline">{t(lang, "settings")}</span>
+            </Link>
+          )}
           <button className="pill !bg-white shadow-card" onClick={() => setLang(lang === "en" ? "ar" : "en")}>
             {lang === "en" ? "العربية" : "English"}
           </button>
+          {user && (
+            <button className="pill hidden !bg-white shadow-card sm:inline-flex"
+              onClick={() => { clearAuth(); qc.clear(); router.push("/login"); }}>
+              {t(lang, "signOut")}
+            </button>
+          )}
         </div>
       </header>
-      {!user && (
+      {!user && pathname !== "/login" && (
         <div className="card mb-3 border-2 border-lime2">
-          <RoleSwitcher />
-          <p className="mt-2 text-sm text-navy/60">
-            {t(lang, "demoTracking")}: <Link className="font-bold underline" href="/track/demo-omar-tracking-token">/track/demo-omar-tracking-token</Link>
-          </p>
+          <LoginForm />
         </div>
       )}
       {children}

@@ -7,7 +7,7 @@ import {
  * Wasel data model (requirements section 6). Every business table carries
  * tenant_id and has row-level security enabled (db/migrations/0002_rls.sql).
  * Money is integer minor units; currencies are never summed together.
- * IDs are text (the API generates prefixed ids like shp_..., t1, u-yousef).
+ * IDs are text (the API generates prefixed ids like shp_..., t_..., u_...).
  * The SQL migrations in apps/api/db/migrations are the source of truth for
  * DDL; this schema mirrors them for typed queries and future drizzle-kit use.
  */
@@ -338,7 +338,7 @@ export const changeTimeRequests = pgTable("change_time_requests", {
   createdAt: createdAt(),
 }, (t) => [index("change_time_tenant_idx").on(t.tenantId, t.createdAt)]);
 
-/** Demo-login sessions; only the SHA-256 hash of the bearer token is stored. */
+/** Login sessions; only the SHA-256 hash of the bearer token is stored. */
 export const authSessions = pgTable("auth_sessions", {
   tokenHash: text("token_hash").primaryKey(),
   tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),

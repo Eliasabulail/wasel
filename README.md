@@ -14,30 +14,29 @@ pnpm install
 pnpm dev          # API on :4000, web on :3000
 ```
 
-Without `DATABASE_URL` the API runs on the seeded in-memory demo repository
-(data resets on restart). With `DATABASE_URL` set it uses Postgres (Supabase)
-through Drizzle: on boot it applies pending SQL migrations from
-`apps/api/db/migrations/` (idempotent, tracked in `schema_migrations`) and
-seeds the same demo data only if the `tenants` table is empty, so pointing
-it at a fresh Supabase project just works and restarts never duplicate rows.
-`GET /health` reports which storage is active (`in-memory demo` or
-`postgres (Supabase)`). See DEPLOY.md for provisioning.
+There is **no demo data and no seeded account**. A fresh install starts
+empty; the only login is the platform admin bootstrapped from environment
+variables at API boot:
 
-Open http://localhost:3000 and pick a demo role (all passwords `demo1234`):
+```bash
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='<choose-a-strong-one>' pnpm dev
+```
 
-| Role | Email |
-|---|---|
-| Platform admin | admin@wasel.ps |
-| Company owner | owner@wasel.ps |
-| Dispatcher | dispatch@wasel.ps |
-| Accountant | accounts@wasel.ps |
-| Driver | yousef@wasel.ps (also ahmad@, sami@) |
-| Merchant Souqly | merchant@souqly.ps |
-| Merchant ToyMarket | merchant@toymarket.ps |
-| Second tenant (Hebron Fast) | dispatch@hebronfast.ps |
-
-Demo recipient tracking link: http://localhost:3000/track/demo-omar-tracking-token
-(TRK-10481, Omar S., COD ₪85, delivery code 4815 — shown on the tracking page).
+- If `ADMIN_EMAIL`/`ADMIN_PASSWORD` are unset and no users exist, login
+  fails closed (a warning is logged; no default credentials work).
+- Bootstrap is idempotent: restarts/redeploys never duplicate the admin or
+  reset a password changed in-app (Settings → Change password). Passwords
+  are stored as salted scrypt hashes.
+- The admin creates companies (More → Create company, with an owner
+  account + starter price rules), adds merchants and staff accounts with
+  initial passwords they set; everyone can change their own password.
+- Without `DATABASE_URL` the API runs in-memory: everything resets on
+  restart (the admin re-bootstraps from env, so a changed password reverts
+  to the env value). With `DATABASE_URL` set it uses Postgres (Supabase)
+  through Drizzle: on boot it applies pending SQL migrations from
+  `apps/api/db/migrations/` (idempotent, tracked in `schema_migrations`)
+  and seeds nothing. `GET /health` reports which storage is active
+  (`in-memory` or `postgres (Supabase)`). See DEPLOY.md for provisioning.
 
 API docs (OpenAPI/Swagger): http://localhost:4000/docs
 
@@ -80,13 +79,14 @@ pnpm build
 - **Database**: Postgres layer built (Drizzle schema in
   `apps/api/src/db/schema.ts`, versioned SQL migrations + row-level security
   in `apps/api/db/migrations/`, `PostgresRepository` env-gated by
-  `DATABASE_URL`; in-memory demo stays the default when unset). Every
+  `DATABASE_URL`; in-memory stays the default when unset). Every
   business table carries `tenant_id`; each repository call runs in a
   transaction that sets `app.tenant_id` and, when permitted,
   `SET LOCAL ROLE wasel_app` so the RLS policies actually apply (the API
   logs at boot whether RLS is active or bypassed by the owner connection).
-  Still demo auth (hashed passwords + hashed session tokens in the database);
-  Supabase Auth and Storage for proof photos are later layers.
+  Auth is email + salted-scrypt password with hashed session tokens and
+  in-app change-password; Supabase Auth and Storage for proof photos are
+  later layers.
 - **Email/push/SMS**: logged as `email_stub` / `push_stub` notification
   entries, not sent. iPhone web push needs home-screen install.
 - **Billing**: `POST /v1/billing/webhook` returns a stub response; Lahza

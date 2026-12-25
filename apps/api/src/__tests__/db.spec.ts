@@ -5,14 +5,14 @@ import * as schema from "../db/schema";
 import { PostgresRepository, poolConfigForUrl, storageLabelForEnv } from "../postgres-repository";
 import { InMemoryRepository } from "../repository";
 import { DeliveryService } from "../service";
-import { createSeedState } from "../store";
+import { createFixtureState, TEST_PASSWORD } from "./fixtures";
 
 describe("storage selection", () => {
-  it("DATABASE_URL unset keeps in-memory demo, set selects Postgres", () => {
-    expect(storageLabelForEnv({})).toBe("in-memory demo");
+  it("DATABASE_URL unset keeps in-memory, set selects Postgres", () => {
+    expect(storageLabelForEnv({})).toBe("in-memory");
     expect(storageLabelForEnv({ DATABASE_URL: "postgres://u:p@host:5432/db" }))
       .toBe("postgres (Supabase)");
-    expect(new InMemoryRepository().storageLabel).toBe("in-memory demo");
+    expect(new InMemoryRepository().storageLabel).toBe("in-memory");
     expect(new PostgresRepository("postgres://u:p@localhost:5432/db").storageLabel)
       .toBe("postgres (Supabase)");
   });
@@ -63,8 +63,8 @@ describe("migrations + schema", () => {
         expect(getTableColumns(table!), `${name} tenant_id`).toHaveProperty("tenantId");
     }
   });
-  it("seed tracking numbers and tokens are unique (unique constraints hold)", () => {
-    const state = createSeedState();
+  it("fixture tracking numbers and tokens are unique (unique constraints hold)", () => {
+    const state = createFixtureState();
     const numbers = [...state.shipments.values()].map((s) => s.trackingNumber);
     const tokens = [...state.shipments.values()].map((s) => s.trackingToken);
     expect(new Set(numbers).size).toBe(numbers.length);
@@ -80,35 +80,33 @@ describe("migrations + schema", () => {
  */
 const TEST_DB = process.env.TEST_DATABASE_URL;
 describe.skipIf(!TEST_DB)("postgres integration (TEST_DATABASE_URL)", () => {
-  it("migrates, seeds once, enforces tenant isolation, persists transitions", async () => {
+  it("migrates empty, bootstraps admin, persists company + shipment, no demo data", async () => {
+    const env = { ADMIN_EMAIL: "boss@example.ps", ADMIN_PASSWORD: "initial-pass-1" } as NodeJS.ProcessEnv;
     const repo = new PostgresRepository(TEST_DB!);
     const svc = new DeliveryService(repo);
     await repo.init();
-    // Second init (restart) must not duplicate seed rows.
+    await svc.bootstrapAdmin(env);
+    // Second init + bootstrap (restart) must not duplicate or reset.
     const repo2 = new PostgresRepository(TEST_DB!);
+    const svc2 = new DeliveryService(repo2);
     await repo2.init();
+    await svc2.bootstrapAdmin(env);
     await repo2.close();
 
-    const { token } = await svc.login("dispatch@wasel.ps", "demo1234");
-    const dispatch = await svc.authenticate(token);
-    const board = await svc.board(dispatch);
-    expect(board.delivered).toBe(18);
-    expect(board.total).toBe(44);
-
-    const t2 = await svc.authenticate(
-      (await svc.login("dispatch@hebronfast.ps", "demo1234")).token);
-    const t2Shipment = (await svc.listShipments(t2, {})).items[0]!;
-    await expect(svc.shipmentDetail(dispatch, t2Shipment.id)).rejects.toThrow(/not found/);
-
-    const track = await svc.publicTrack("demo-omar-tracking-token");
-    expect(track.trackingNumber).toBe("TRK-10481");
-    expect(track.codMinor).toBe(8500);
-
-    const created = await svc.createShipment(dispatch, {
+    await expect(svc.login("admin@wasel.ps", "demo1234")).rejects.toThrow(/Invalid/);
+    const admin = await svc.authenticate((await svc.login("boss@example.ps", "initial-pass-1")).token);
+    expect((await svc.board(admin)).total).toBe(0);
+    await svc.createTenant(admin, {
+      name: "Acme Delivery", branch: "Ramallah hub",
+      ownerName: "Omar Owner", ownerEmail: "owner@acme.ps", ownerPassword: "owner-pass-1",
+    });
+    const owner = await svc.authenticate((await svc.login("owner@acme.ps", "owner-pass-1")).token);
+    await svc.createMerchant(owner, "Acme Store", "store@acme.ps");
+    const created = await svc.createShipment(owner, {
       recipientName: "Integration Person", recipientPhone: "+970599999999",
       city: "Ramallah", codMinor: 5000, idempotencyKey: "integration-1",
     });
-    const replay = await svc.createShipment(dispatch, {
+    const replay = await svc.createShipment(owner, {
       recipientName: "Integration Person", recipientPhone: "+970599999999",
       city: "Ramallah", codMinor: 5000, idempotencyKey: "integration-1",
     });
