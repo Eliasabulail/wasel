@@ -1,31 +1,32 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, type Currency, type Shipment } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { CREATE_SHIPMENT_ENDPOINT_LABEL } from "@/lib/adapters/merchant.adapter";
+import { codText, moneyText } from "@/lib/models/format";
+import { useSettlements } from "@/lib/queries/cash";
+import {
+  useApiKeys, useCreateApiKeyMutation, useSaveWebhookMutation, useWebhooks,
+} from "@/lib/queries/merchant";
+import { useMerchantShipments } from "@/lib/queries/shipments";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
 import { StoreIcon } from "@/components/icons";
 
-interface Settlement { id: string; merchantName: string; currency: Currency; codMinor: number; feesMinor: number; netMinor: number; status: string; createdAt: string }
-
 export default function MerchantPage() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const [newKey, setNewKey] = useState(""); const [webhookUrl, setWebhookUrl] = useState("");
   const [msg, setMsg] = useState("");
-  const shipments = useQuery({ queryKey: ["merchant-shipments", user?.id], enabled: !!user, queryFn: () => api<{ items: Shipment[] }>("/v1/shipments?limit=30", token) });
-  const settlements = useQuery({ queryKey: ["settlements", user?.id], enabled: !!user, queryFn: () => api<Settlement[]>("/v1/settlements", token) });
-  const keys = useQuery({ queryKey: ["api-keys", user?.id], enabled: !!user, queryFn: () => api<{ id: string; label: string; prefix: string; revoked: boolean }[]>("/v1/merchant/api-keys", token) });
-  const hooks = useQuery({ queryKey: ["webhooks", user?.id], enabled: !!user, queryFn: () => api<{ webhooks: { url: string; active: boolean }[]; deliveries: { id: string; url: string; event: string; status: string; httpStatus?: number; error?: string }[] }>("/v1/merchant/webhooks", token) });
-  const createKey = useMutation({
-    mutationFn: () => post<{ apiKey: string; note: string }>("/v1/merchant/api-keys", token, { label: "Store integration" }),
+  const shipments = useMerchantShipments(!!user);
+  const settlements = useSettlements(!!user);
+  const keys = useApiKeys(!!user);
+  const hooks = useWebhooks(!!user);
+  const createKey = useCreateApiKeyMutation({
     onSuccess: (r) => { setNewKey(r.apiKey); qc.invalidateQueries(); }, onError: (e: Error) => setMsg(e.message),
   });
-  const saveHook = useMutation({
-    mutationFn: () => post<{ url: string; secret: string }>("/v1/merchant/webhooks", token, { url: webhookUrl }),
+  const saveHook = useSaveWebhookMutation({
     onSuccess: (r) => { setMsg(`Webhook saved. Signing secret: ${r.secret}`); qc.invalidateQueries(); },
     onError: (e: Error) => setMsg(e.message),
   });
@@ -45,7 +46,7 @@ export default function MerchantPage() {
           <Link key={s.id} href={`/shipments/${s.id}`} className="card flex items-center gap-3 !p-3">
             <span className="flex-1"><b>{s.trackingNumber}</b> <StatusPill status={s.status} />
               <span className="block text-sm text-navy/60">{s.recipientName} · {s.city} · {s.merchantName}</span></span>
-            <b>{s.codMinor > 0 ? formatMoney(s.codMinor, s.currency, lang) : "—"}</b>
+            <b>{codText(s.codMinor, s.currency, lang)}</b>
           </Link>
         ))}
       </div>
@@ -53,15 +54,15 @@ export default function MerchantPage() {
       <h2 className="section-title">{t(lang, "settlements")} / payouts</h2>
       <div className="space-y-2">
         {(settlements.data ?? []).map((s) => (
-          <div key={s.id} className="card"><b>{s.merchantName}</b> · {s.status} · net <b>{formatMoney(s.netMinor, s.currency, lang)}</b>
-            <span className="block text-sm text-navy/60">COD {formatMoney(s.codMinor, s.currency, lang)} − fees {formatMoney(s.feesMinor, s.currency, lang)}</span></div>
+          <div key={s.id} className="card"><b>{s.merchantName}</b> · {s.status} · net <b>{moneyText(s.netMinor, s.currency, lang)}</b>
+            <span className="block text-sm text-navy/60">COD {moneyText(s.codMinor, s.currency, lang)} − fees {moneyText(s.feesMinor, s.currency, lang)}</span></div>
         ))}
         {settlements.data?.length === 0 && <p className="card text-navy/50">{t(lang, "noData")}</p>}
       </div>
 
       <h2 className="section-title">{t(lang, "apiKeys")}</h2>
       <div className="card">
-        <p className="text-sm text-navy/60">Create shipments from your store: <code dir="ltr">POST /v1/shipments</code> with header <code dir="ltr">x-api-key</code> and an idempotency key (your order ID).</p>
+        <p className="text-sm text-navy/60">Create shipments from your store: <code dir="ltr">{CREATE_SHIPMENT_ENDPOINT_LABEL}</code> with header <code dir="ltr">x-api-key</code> and an idempotency key (your order ID).</p>
         {(keys.data ?? []).map((k) => <p key={k.id} className="mt-2 text-sm" dir="ltr">{k.label} · {k.prefix}… {k.revoked ? "(revoked)" : ""}</p>)}
         {newKey && <p className="mt-2 break-all rounded-2xl bg-navy px-4 py-3 font-mono text-sm text-lime2" dir="ltr">{newKey}<span className="block font-sans text-white/60">Shown once — only a hash is stored.</span></p>}
         <button className="btn-navy mt-3" onClick={() => createKey.mutate()}>Create API key</button>
@@ -73,7 +74,7 @@ export default function MerchantPage() {
         {(hooks.data?.webhooks ?? []).map((w, i) => <p key={i} className="mt-1 break-all text-sm" dir="ltr">{w.url} {w.active ? "· active" : ""}</p>)}
         <div className="mt-2 flex gap-2">
           <input className="input" dir="ltr" placeholder="https://your-store.example/webhooks/wasel" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} />
-          <button className="btn-navy shrink-0" onClick={() => saveHook.mutate()}>{t(lang, "save")}</button>
+          <button className="btn-navy shrink-0" onClick={() => saveHook.mutate(webhookUrl)}>{t(lang, "save")}</button>
         </div>
         <h3 className="mb-1 mt-4 font-bold">Delivery log</h3>
         {(hooks.data?.deliveries ?? []).map((d) => (

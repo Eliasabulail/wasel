@@ -1,23 +1,19 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, type Shipment } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { cashHeldText, codText, moneyText, weekdayText } from "@/lib/models/format";
+import {
+  useAssignShipmentsMutation, useBoard, useImportShipmentsMutation, useShipments,
+} from "@/lib/queries/shipments";
+import { useDrivers } from "@/lib/queries/drivers";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
 import { ArrowIcon, CashIcon, PackageIcon, PhoneIcon, TruckIcon } from "@/components/icons";
 
-interface Board {
-  branch: string; total: number; delivered: number; onRoad: number; waiting: number; failed: number;
-  needsYou: { kind: string; count: number; title: string; detail: string; action: string; shipmentId?: string; handoverId?: string }[];
-  conflicts: { id: string; detail: string }[];
-}
-interface DriverRow { id: string; name: string; active?: boolean; activeStops: number; deliveredToday: number; cashHeld: Record<string, number> }
-
 export default function BoardPage() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const [status, setStatus] = useState(""); const [zone, setZone] = useState("");
   const [driverId, setDriverId] = useState(""); const [search, setSearch] = useState("");
@@ -25,20 +21,14 @@ export default function BoardPage() {
   const [csv, setCsv] = useState(""); const [msg, setMsg] = useState("");
   const canBoard = user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
 
-  const board = useQuery({ queryKey: ["board", user?.id], enabled: !!canBoard, queryFn: () => api<Board>("/v1/board", token) });
-  const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: !!canBoard, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
-  const qs = new URLSearchParams({ limit: "60", ...(status && { status }), ...(zone && { zone }), ...(driverId && { driverId }), ...(search && { search }) });
-  const shipments = useQuery({
-    queryKey: ["shipments", user?.id, qs.toString()], enabled: !!user,
-    queryFn: () => api<{ items: Shipment[]; total: number }>(`/v1/shipments?${qs}`, token),
-  });
-  const assign = useMutation({
-    mutationFn: () => post("/v1/assignments", token, { shipmentIds: selected, driverId: assignTo }),
+  const board = useBoard(!!canBoard);
+  const drivers = useDrivers(!!canBoard);
+  const shipments = useShipments({ status, zone, driverId, search }, !!user);
+  const assign = useAssignShipmentsMutation({
     onSuccess: () => { setSelected([]); qc.invalidateQueries(); setMsg("Assigned."); },
     onError: (e: Error) => setMsg(e.message),
   });
-  const importCsv = useMutation({
-    mutationFn: () => post<{ created: string[]; errors: string[] }>("/v1/shipments/import", token, { csv }),
+  const importCsv = useImportShipmentsMutation({
     onSuccess: (r) => { qc.invalidateQueries(); setMsg(`Created ${r.created.join(", ") || "none"}. ${r.errors.join(" ")}`); },
     onError: (e: Error) => setMsg(e.message),
   });
@@ -46,7 +36,7 @@ export default function BoardPage() {
   const b = board.data;
   const totalBar = Math.max(1, (b?.delivered ?? 0) + (b?.onRoad ?? 0) + (b?.waiting ?? 0));
   const pct = Math.round(((b?.delivered ?? 0) / totalBar) * 100);
-  const today = new Date().toLocaleDateString(lang === "ar" ? "ar-PS" : "en-GB", { weekday: "long" });
+  const today = weekdayText(lang);
 
   return (
     <Shell>
@@ -147,7 +137,7 @@ export default function BoardPage() {
                 <option value="">{t(lang, "selectDriver")}</option>
                 {(drivers.data ?? []).filter((d) => d.active !== false).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
-              <button className="btn-lime" disabled={!assignTo} onClick={() => assign.mutate()}>{t(lang, "bulkAssign")}</button>
+              <button className="btn-lime" disabled={!assignTo} onClick={() => assign.mutate({ shipmentIds: selected, driverId: assignTo })}>{t(lang, "bulkAssign")}</button>
             </div>
           )}
           {msg && <p className="msg-ok" role="status">{msg}</p>}
@@ -169,8 +159,8 @@ export default function BoardPage() {
                   </span>
                 </Link>
                 <span className="text-end font-black">
-                  {s.codMinor > 0 ? formatMoney(s.codMinor, s.currency, lang) : "—"}
-                  <span className="block text-xs font-semibold text-navy/40">{t(lang, "fee")} {formatMoney(s.deliveryFeeMinor, s.currency, lang)}</span>
+                  {codText(s.codMinor, s.currency, lang)}
+                  <span className="block text-xs font-semibold text-navy/40">{t(lang, "fee")} {moneyText(s.deliveryFeeMinor, s.currency, lang)}</span>
                 </span>
               </div>
             ))}
@@ -187,7 +177,7 @@ export default function BoardPage() {
                   <b>{d.name}</b>
                 </p>
                 <p className="text-sm text-navy/60">{d.activeStops} active · {d.deliveredToday} {t(lang, "delivered")}</p>
-                <p className="text-sm font-bold">{t(lang, "cashHeld")}: {Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as never, lang)).join(" · ") || "₪ 0"}</p>
+                <p className="text-sm font-bold">{t(lang, "cashHeld")}: {cashHeldText(d.cashHeld, lang)}</p>
               </Link>
             ))}
           </div>
@@ -198,7 +188,7 @@ export default function BoardPage() {
               <p className="mt-2 text-sm text-navy/60">Header: recipientName,recipientPhone,city,area,landmark,zone,weightKg,codMinor,currency,serviceType</p>
               <textarea className="input mt-2 h-28 font-mono text-sm" dir="ltr" value={csv} onChange={(e) => setCsv(e.target.value)}
                 placeholder={"recipientName,recipientPhone,city,codMinor\nCustomer Name,+970599000000,Ramallah,8500"} />
-              <button className="btn-navy mt-2" onClick={() => importCsv.mutate()}>{t(lang, "importCsv")}</button>
+              <button className="btn-navy mt-2" onClick={() => importCsv.mutate(csv)}>{t(lang, "importCsv")}</button>
             </details>
           )}
         </section>

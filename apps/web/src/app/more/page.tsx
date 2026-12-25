@@ -4,15 +4,16 @@
 import Link from "next/link";
 import type { ReactElement } from "react";
 import { useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Shell } from "@/components/Shell";
 import {
   BellIcon, BuildingIcon, CashIcon, ChartIcon, ChevronIcon, GearIcon,
   GlobeIcon, StoreIcon, TruckIcon, UsersIcon,
 } from "@/components/icons";
 import { canManage, realCompanies, useTenants } from "@/components/more-sections";
-import { api } from "@/lib/api";
-import { initials } from "@/lib/drivers";
+import { initials } from "@/lib/models/format";
+import { useDriverCount } from "@/lib/queries/drivers";
+import { useNotifications } from "@/lib/queries/notifications";
 import { ROLE_LABEL, t } from "@/lib/i18n";
 import { moreSections, type MoreIcon } from "@/lib/more-menu";
 import { useUi } from "@/stores/ui";
@@ -31,20 +32,14 @@ const TILES: Record<MoreIcon, string> = {
 };
 
 export default function MorePage() {
-  const { lang, setLang, token, user, clearAuth } = useUi();
+  const { lang, setLang, user, clearAuth } = useUi();
   const router = useRouter();
   const qc = useQueryClient();
   const tenants = useTenants();
   const companies = realCompanies(tenants.data);
   const canDrivers = !!user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
-  const drivers = useQuery({
-    queryKey: ["drivers-count", user?.id], enabled: canDrivers,
-    queryFn: () => api<unknown[]>("/v1/drivers", token),
-  });
-  const notifications = useQuery({
-    queryKey: ["notifications", user?.id], enabled: !!user,
-    queryFn: () => api<unknown[]>("/v1/notifications", token),
-  });
+  const drivers = useDriverCount(canDrivers);
+  const notifications = useNotifications(!!user);
   if (!user) return <Shell><div className="card"><p className="font-bold">{t(lang, "login")}</p></div></Shell>;
   const counts: Record<string, number | undefined> = {
     companies: canManage(user.role) ? companies.length : undefined,

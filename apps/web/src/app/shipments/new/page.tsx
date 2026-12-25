@@ -1,34 +1,28 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toMinor, type Currency, type Shipment } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Currency } from "@wasel/shared";
+import { useMerchantOptions } from "@/lib/queries/companies";
+import { useCreateShipmentMutation } from "@/lib/queries/shipments";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell } from "@/components/Shell";
 import { PackageIcon } from "@/components/icons";
 
 export default function NewShipmentPage() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const router = useRouter(); const qc = useQueryClient();
   const [f, setF] = useState({ recipientName: "", recipientPhone: "", city: "Ramallah", area: "", landmark: "", notes: "", weightKg: "1", cod: "", currency: "ILS" as Currency, serviceType: "standard", merchantId: "", externalOrderId: "" });
   const set = (k: string, v: string) => setF({ ...f, [k]: v });
-  const merchants = useQuery({
-    queryKey: ["merchants", user?.id], enabled: !!user && user.role !== "merchant",
-    queryFn: () => api<{ id: string; name: string }[]>("/v1/merchants", token),
-  });
-  const create = useMutation({
-    mutationFn: () => post<Shipment>("/v1/shipments", token, {
-      ...f, zone: f.city, weightKg: Number(f.weightKg), codMinor: toMinor(Number(f.cod || 0), f.currency),
-      idempotencyKey: crypto.randomUUID(),
-    }),
+  const merchants = useMerchantOptions(!!user && user.role !== "merchant");
+  const create = useCreateShipmentMutation({
     onSuccess: (s) => { qc.invalidateQueries(); router.push(`/shipments/${s.id}`); },
   });
   return (
     <Shell>
       <h1 className="page-title flex items-center gap-2.5"><span aria-hidden className="grid h-11 w-11 place-items-center rounded-2xl bg-coral text-white"><PackageIcon /></span>{t(lang, "createShipment")}</h1>
-      <form className="card grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+      <form className="card grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); create.mutate(f); }}>
         {user?.role !== "merchant" && (
           <label><span className="label">{t(lang, "merchant")}</span>
             <select className="input" value={f.merchantId} onChange={(e) => set("merchantId", e.target.value)}>

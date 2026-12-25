@@ -1,28 +1,25 @@
 "use client";
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, toMinor, type Currency, type Shipment } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  cashHeldText, codText, dateText, dateTimeText, initials, minorInputText,
+  moneyText, rateText,
+} from "@/lib/models/format";
+import { useApproveHandoverMutation } from "@/lib/queries/cash";
+import {
+  useAssignToDriverMutation, useDriverDetail, useResetDriverPasswordMutation,
+  useSetDriverActiveMutation, useUnassignFromDriverMutation,
+  useUpdateDriverMutation,
+} from "@/lib/queries/drivers";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
 import { ArrowIcon, CashIcon, ChartIcon, PackageIcon, PhoneIcon, TruckIcon } from "@/components/icons";
-import { cashText, initials, type DriverRow } from "@/lib/drivers";
-
-interface Handover {
-  id: string; driverId: string; driverName: string; date: string; currency: Currency;
-  expectedMinor: number; receivedMinor?: number; differenceMinor?: number;
-  status: string; approverName?: string;
-}
-interface DriverDetail extends DriverRow {
-  canManage: boolean; stops: Shipment[]; history: Shipment[];
-  failureReasons: Record<string, number>; handovers: Handover[]; unassigned: Shipment[];
-}
 
 export default function DriverDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const [msg, setMsg] = useState("");
   const [showEdit, setShowEdit] = useState(false);
@@ -31,35 +28,26 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
   const [selected, setSelected] = useState<string[]>([]);
   const [received, setReceived] = useState<Record<string, string>>({});
   const canRead = !!user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
-  const detail = useQuery({
-    queryKey: ["driver-detail", user?.id, id], enabled: canRead,
-    queryFn: () => api<DriverDetail>(`/v1/drivers/${id}`, token),
-  });
+  const detail = useDriverDetail(id, canRead);
   const d = detail.data;
   useEffect(() => {
     if (d) setEdit({ name: d.name, email: d.email, phone: d.phone, zone: d.zone, vehicle: d.vehicle, plate: d.plate });
   }, [d?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = (m: string) => { setMsg(m); qc.invalidateQueries(); };
   const fail = (e: Error) => setMsg(e.message);
-  const saveEdit = useMutation({
-    mutationFn: () => api(`/v1/drivers/${id}`, token, { method: "PATCH", body: JSON.stringify(edit) }),
+  const saveEdit = useUpdateDriverMutation(id, {
     onSuccess: () => { setShowEdit(false); done(t(lang, "saveChanges") + " ✓"); }, onError: fail,
   });
-  const toggleActive = useMutation({
-    mutationFn: () => post<{ unassignedCount: number; stillWithDriver: number }>(
-      `/v1/drivers/${id}/${d?.active ? "deactivate" : "activate"}`, token, {}),
+  const toggleActive = useSetDriverActiveMutation(id, {
     onSuccess: (r) => done(d?.active
       ? `${t(lang, "deactivate")} ✓ · ${r.unassignedCount} → ${t(lang, "unassignedPool")}${r.stillWithDriver ? ` · ${r.stillWithDriver} ${t(lang, "onRoad")}` : ""}`
       : `${t(lang, "activate")} ✓`),
     onError: fail,
   });
-  const resetPw = useMutation({
-    mutationFn: () => post(`/v1/drivers/${id}/reset-password`, token, { newPassword }),
+  const resetPw = useResetDriverPasswordMutation(id, {
     onSuccess: () => { setNewPassword(""); done(t(lang, "passwordResetDone")); }, onError: fail,
   });
-  const assign = useMutation({
-    mutationFn: () => post<{ results: { ok: boolean; error?: string }[] }>(
-      `/v1/drivers/${id}/assign`, token, { shipmentIds: selected }),
+  const assign = useAssignToDriverMutation(id, {
     onSuccess: (r) => {
       const ok = r.results.filter((x) => x.ok).length;
       const bad = r.results.filter((x) => !x.ok).map((x) => x.error).join("; ");
@@ -68,14 +56,10 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
     },
     onError: fail,
   });
-  const unassign = useMutation({
-    mutationFn: (shipmentId: string) => post(`/v1/drivers/${id}/unassign`, token, { shipmentId }),
+  const unassign = useUnassignFromDriverMutation(id, {
     onSuccess: () => done(`${t(lang, "removeStop")} ✓`), onError: fail,
   });
-  const approve = useMutation({
-    mutationFn: (h: Handover) => post(`/v1/handovers/${h.id}/approve`, token, {
-      receivedMinor: toMinor(Number(received[h.id] ?? h.expectedMinor / 100), h.currency),
-    }),
+  const approve = useApproveHandoverMutation({
     onSuccess: () => done(`${t(lang, "approve")} ✓`), onError: fail,
   });
   const canManage = !!d?.canManage;
@@ -108,7 +92,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                 <p className="text-sm text-white/70" dir="ltr">{d.phone} · {d.email}</p>
                 <p className="text-xs text-white/50">
                   {t(lang, "lastActivity")}: {d.lastActivityAt
-                    ? new Date(d.lastActivityAt).toLocaleString(lang === "ar" ? "ar-PS" : "en-GB")
+                    ? dateTimeText(d.lastActivityAt, lang)
                     : t(lang, "never")}
                 </p>
               </div>
@@ -117,8 +101,8 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
               {[
                 [String(d.stopsToday), t(lang, "stopsToday")],
                 [String(d.deliveredToday), t(lang, "delivered")],
-                [`${d.successRate}%`, t(lang, "successRateShort")],
-                [cashText(d.cashHeld, lang), t(lang, "cashHeld")],
+                [rateText(d.successRate), t(lang, "successRateShort")],
+                [cashHeldText(d.cashHeld, lang), t(lang, "cashHeld")],
               ].map(([v, label]) => (
                 <div key={label} className="rounded-2xl bg-white/10 p-2">
                   <p className="truncate text-base font-black text-lime2">{v}</p>
@@ -142,7 +126,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
 
           {canManage && showEdit && (
             <form className="card mt-3 grid gap-2 sm:grid-cols-2"
-              onSubmit={(e) => { e.preventDefault(); saveEdit.mutate(); }}>
+              onSubmit={(e) => { e.preventDefault(); saveEdit.mutate(edit); }}>
               <h2 className="font-black sm:col-span-2">{t(lang, "editDriver")}</h2>
               <input className="input" placeholder={t(lang, "driverName")} required value={edit.name}
                 onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
@@ -174,7 +158,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                     {s.recipientName} · {s.city}{s.area ? `, ${s.area}` : ""} · {s.merchantName}
                   </span>
                 </Link>
-                <b className="shrink-0">{s.codMinor > 0 ? formatMoney(s.codMinor, s.currency, lang) : "—"}</b>
+                <b className="shrink-0">{codText(s.codMinor, s.currency, lang)}</b>
                 {canManage && ["assigned", "failed_attempt"].includes(s.status) && (
                   <button className="chip shrink-0 bg-coral-light text-[#9a2f14]"
                     disabled={unassign.isPending} onClick={() => unassign.mutate(s.id)}>
@@ -201,13 +185,13 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                       <b>{s.trackingNumber}</b>{" "}
                       <span className="text-sm text-navy/60">{s.recipientName} · {s.city} · {s.zone}</span>
                     </span>
-                    <b className="shrink-0">{s.codMinor > 0 ? formatMoney(s.codMinor, s.currency, lang) : "—"}</b>
+                    <b className="shrink-0">{codText(s.codMinor, s.currency, lang)}</b>
                   </label>
                 ))}
               </div>
               {selected.length > 0 && (
                 <button className="btn-lime mt-3 w-full" disabled={assign.isPending || !d.active}
-                  onClick={() => assign.mutate()}>
+                  onClick={() => assign.mutate(selected)}>
                   {t(lang, "assignSelectedTo")} ({selected.length}) → {d.name}
                 </button>
               )}
@@ -220,7 +204,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
               [String(d.totalDelivered), t(lang, "totalDelivered")],
               [String(d.totalFailed), t(lang, "failed")],
               [String(d.attempts), t(lang, "attemptsLabel")],
-              [`${d.successRate}%`, t(lang, "successRate")],
+              [rateText(d.successRate), t(lang, "successRate")],
             ].map(([v, label]) => (
               <div key={label} className="rounded-2xl bg-lav p-3">
                 <p className="text-2xl font-black">{v}</p>
@@ -242,7 +226,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
           <h2 className="section-title"><CashIcon className="h-5 w-5 text-navy/50" />{t(lang, "cash")} · {t(lang, "handoversLabel")}</h2>
           <div className="card mb-2 flex items-center justify-between">
             <span className="font-semibold">{t(lang, "cashHeld")}</span>
-            <b className="text-lg">{cashText(d.cashHeld, lang)}</b>
+            <b className="text-lg">{cashHeldText(d.cashHeld, lang)}</b>
           </div>
           <div className="space-y-2">
             {d.handovers.length === 0 && <p className="card text-navy/50">{t(lang, "noData")}</p>}
@@ -255,18 +239,18 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                   </span>
                 </p>
                 <p className="mt-1 text-sm text-navy/70">
-                  {t(lang, "expected")}: <b>{formatMoney(h.expectedMinor, h.currency, lang)}</b>
-                  {h.receivedMinor !== undefined && <> · {t(lang, "received")}: <b>{formatMoney(h.receivedMinor, h.currency, lang)}</b>
+                  {t(lang, "expected")}: <b>{moneyText(h.expectedMinor, h.currency, lang)}</b>
+                  {h.receivedMinor !== undefined && <> · {t(lang, "received")}: <b>{moneyText(h.receivedMinor, h.currency, lang)}</b>
                     {h.approverName ? ` · ${h.approverName}` : ""}</>}
                 </p>
                 {h.status === "pending" && canApprove && (
                   <div className="mt-2 flex gap-2">
                     <input className="input" dir="ltr" inputMode="decimal"
-                      placeholder={String(h.expectedMinor / 100)}
+                      placeholder={minorInputText(h.expectedMinor, h.currency)}
                       value={received[h.id] ?? ""}
                       onChange={(e) => setReceived({ ...received, [h.id]: e.target.value })} />
                     <button className="btn-lime shrink-0" disabled={approve.isPending}
-                      onClick={() => approve.mutate(h)}>{t(lang, "approve")}</button>
+                      onClick={() => approve.mutate({ handover: h, receivedText: received[h.id] })}>{t(lang, "approve")}</button>
                   </div>
                 )}
               </div>
@@ -285,7 +269,7 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                   </span>
                 </span>
                 <span className="shrink-0 text-xs text-navy/50">
-                  {new Date(s.updatedAt).toLocaleDateString(lang === "ar" ? "ar-PS" : "en-GB")}
+                  {dateText(s.updatedAt, lang)}
                 </span>
               </Link>
             ))}
@@ -301,13 +285,13 @@ export default function DriverDetailPage({ params }: { params: Promise<{ id: str
                     placeholder={t(lang, "newPassword")} minLength={8} value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)} />
                   <button className="btn-navy shrink-0" disabled={resetPw.isPending || newPassword.length < 8}
-                    onClick={() => resetPw.mutate()}>{t(lang, "resetPassword")}</button>
+                    onClick={() => resetPw.mutate(newPassword)}>{t(lang, "resetPassword")}</button>
                 </div>
               </div>
               <div className="border-t border-navy/10 pt-3">
                 <p className="text-sm text-navy/60">{t(lang, "deactivateNote")}</p>
                 <button className={d.active ? "btn-coral mt-2 w-full" : "btn-lime mt-2 w-full"}
-                  disabled={toggleActive.isPending} onClick={() => toggleActive.mutate()}>
+                  disabled={toggleActive.isPending} onClick={() => toggleActive.mutate(!d.active)}>
                   {d.active ? t(lang, "deactivate") : t(lang, "activate")} · {d.name}
                 </button>
               </div>

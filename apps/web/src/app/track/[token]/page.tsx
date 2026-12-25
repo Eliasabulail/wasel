@@ -1,25 +1,18 @@
 "use client";
 import { use, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { formatMoney } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { moneyText, trackTimeText } from "@/lib/models/format";
+import { useChangeDeliveryTimeMutation, useTrack } from "@/lib/queries/tracking";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { CheckIcon, PhoneIcon } from "@/components/icons";
 import { RibbonWIcon } from "@/components/Logo";
 
-interface Track {
-  trackingNumber: string; merchantName: string; companyName: string; status: string; city: string;
-  codMinor: number; currency: "ILS" | "JOD" | "USD"; driverName?: string; driverPhone?: string;
-  deliveryCode?: string; events: { to: string; createdAt: string }[];
-}
 export default function TrackPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
   const { lang, setLang } = useUi();
   const [sent, setSent] = useState(false);
-  const q = useQuery({ queryKey: ["track", token], queryFn: () => api<Track>(`/v1/public/track/${token}`), refetchInterval: 15000 });
-  const change = useMutation({
-    mutationFn: () => post(`/v1/public/track/${token}/change-time`, null, { note: "Recipient asked to change delivery time" }),
+  const q = useTrack(token);
+  const change = useChangeDeliveryTimeMutation(token, {
     onSuccess: () => setSent(true),
   });
   const d = q.data;
@@ -85,7 +78,7 @@ export default function TrackPage({ params }: { params: Promise<{ token: string 
                   </span>
                   <b className={`flex-1 ${done || active ? "" : "text-navy/40"}`}>{s.label}</b>
                   <span className="text-sm text-navy/50">
-                    {ev ? new Date(ev.createdAt).toLocaleString(lang === "ar" ? "ar-PS" : "en-GB", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }) : i === 3 && d.status !== "delivered" ? (lang === "ar" ? "اليوم" : "Today") : ""}
+                    {ev ? trackTimeText(ev.createdAt, lang) : i === 3 && d.status !== "delivered" ? (lang === "ar" ? "اليوم" : "Today") : ""}
                   </span>
                 </li>
               );
@@ -99,7 +92,7 @@ export default function TrackPage({ params }: { params: Promise<{ token: string 
                 <b className="block">{t(lang, "haveReady")}</b>
                 <span className="text-sm text-white/60">{t(lang, "cod")}{d.deliveryCode ? ` · ${lang === "ar" ? "الرمز" : "code"} ` : ""}{d.deliveryCode && <span dir="ltr" className="font-bold text-white/85">{d.deliveryCode}</span>}</span>
               </span>
-              <b className="whitespace-nowrap text-[1.7rem] font-black text-lime2">{formatMoney(d.codMinor, d.currency, lang)}</b>
+              <b className="whitespace-nowrap text-[1.7rem] font-black text-lime2">{moneyText(d.codMinor, d.currency, lang)}</b>
             </section>
           ) : d.deliveryCode ? (
             <section className="card mt-3 text-center">

@@ -1,17 +1,18 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, type Currency } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { cashHeldText, dateTimeText, initials, rateText } from "@/lib/models/format";
+import { realCompanies } from "@/lib/models/company";
+import { useCompanies } from "@/lib/queries/companies";
+import { useCreateDriverMutation, useDriversAdmin } from "@/lib/queries/drivers";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell } from "@/components/Shell";
 import { PhoneIcon, TruckIcon } from "@/components/icons";
-import { cashText, initials, type DriverRow } from "@/lib/drivers";
 
 export default function DriversPage() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -24,24 +25,11 @@ export default function DriversPage() {
   });
   const canRead = !!user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
   const canManage = !!user && ["platform_admin", "company_owner", "dispatcher"].includes(user.role);
-  const qs = new URLSearchParams({
-    ...(search && { search }), ...(status && { status }),
-    ...(zone && { zone }), ...(tenantId && { tenantId }),
-  });
-  const drivers = useQuery({
-    queryKey: ["drivers-admin", user?.id, qs.toString()], enabled: canRead,
-    queryFn: () => api<DriverRow[]>(`/v1/drivers?${qs}`, token),
-  });
-  const tenants = useQuery({
-    queryKey: ["tenants", user?.id],
-    enabled: !!user && user.role === "platform_admin",
-    queryFn: () => api<{ id: string; name: string }[]>("/v1/tenants", token),
-  });
-  const companies = (tenants.data ?? []).filter((tn) => tn.id !== "platform");
+  const drivers = useDriversAdmin({ search, status, zone, tenantId }, canRead);
+  const tenants = useCompanies(!!user && user.role === "platform_admin");
+  const companies = realCompanies(tenants.data);
   const zones = [...new Set((drivers.data ?? []).map((d) => d.zone).filter(Boolean))];
-  const create = useMutation({
-    mutationFn: () => post<DriverRow>("/v1/drivers", token,
-      { ...form, tenantId: form.tenantId || undefined }),
+  const create = useCreateDriverMutation({
     onSuccess: () => {
       setMsg(t(lang, "driverCreated"));
       setForm({ name: "", email: "", phone: "", password: "", zone: "", vehicle: "", plate: "", tenantId: "" });
@@ -70,7 +58,7 @@ export default function DriversPage() {
 
       {canManage && showForm && (
         <form className="card mb-3 grid gap-2 sm:grid-cols-2"
-          onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+          onSubmit={(e) => { e.preventDefault(); create.mutate(form); }}>
           <h2 className="font-black sm:col-span-2">{t(lang, "createDriver")}</h2>
           {user?.role === "platform_admin" && (
             companies.length ? (
@@ -167,11 +155,11 @@ export default function DriversPage() {
                 <p className="text-[11px] font-semibold text-navy/50">{t(lang, "delivered")}</p>
               </div>
               <div className="min-w-0 rounded-2xl bg-lav p-2">
-                <p className="text-lg font-black">{d.successRate}%</p>
+                <p className="text-lg font-black">{rateText(d.successRate)}</p>
                 <p className="text-[11px] font-semibold text-navy/50">{t(lang, "successRateShort")}</p>
               </div>
               <div className="min-w-0 rounded-2xl bg-lav p-2">
-                <p className="truncate text-sm font-black leading-7">{cashText(d.cashHeld, lang)}</p>
+                <p className="truncate text-sm font-black leading-7">{cashHeldText(d.cashHeld, lang)}</p>
                 <p className="text-[11px] font-semibold text-navy/50">{t(lang, "cashHeld")}</p>
               </div>
             </div>
@@ -179,7 +167,7 @@ export default function DriversPage() {
               {t(lang, "todayStopsLabel")}: {d.assignedToday} {t(lang, "assignedLabel")} ·{" "}
               {d.deliveredToday} {t(lang, "delivered")} · {d.failedToday} {t(lang, "failed")} ·{" "}
               {t(lang, "lastActivity")}: {d.lastActivityAt
-                ? new Date(d.lastActivityAt).toLocaleString(lang === "ar" ? "ar-PS" : "en-GB")
+                ? dateTimeText(d.lastActivityAt, lang)
                 : t(lang, "never")}
             </p>
           </article>

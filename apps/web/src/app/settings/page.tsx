@@ -1,21 +1,20 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Shell } from "@/components/Shell";
 import { LockIcon, UserIcon } from "@/components/icons";
-import { post } from "@/lib/api";
+import { useChangePasswordMutation } from "@/lib/queries/auth";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 
 export default function SettingsPage() {
-  const { lang, token, user, clearAuth } = useUi();
+  const { lang, user, clearAuth } = useUi();
   const router = useRouter();
   const qc = useQueryClient();
   const [f, setF] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const set = (k: string, v: string) => setF({ ...f, [k]: v });
-  const change = useMutation({
-    mutationFn: () => post("/v1/auth/change-password", token, f),
+  const change = useChangePasswordMutation({
     onSuccess: () => setF({ currentPassword: "", newPassword: "", confirmPassword: "" }),
   });
   if (!user) return <Shell><div className="card"><p className="font-bold">{t(lang, "login")}</p></div></Shell>;
@@ -33,7 +32,7 @@ export default function SettingsPage() {
             {user.role.replaceAll("_", " ")} · {user.tenantName}{user.branch ? ` · ${user.branch}` : ""}
           </p>
         </div>
-        <form className="card grid gap-3" onSubmit={(e) => { e.preventDefault(); change.mutate(); }}>
+        <form className="card grid gap-3" onSubmit={(e) => { e.preventDefault(); change.mutate(f); }}>
           <h2 className="flex items-center gap-2 font-black">
             <LockIcon className="h-5 w-5 text-navy/50" />{t(lang, "changePassword")}
           </h2>

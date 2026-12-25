@@ -2,14 +2,13 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { SessionUser } from "@wasel/shared";
-import { post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { initials } from "@/lib/models/format";
+import { useLoginMutation } from "@/lib/queries/auth";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { BoardIcon, CashIcon, LockIcon, MoreIcon, StoreIcon, TruckIcon } from "@/components/icons";
 import { RibbonWIcon } from "@/components/Logo";
-import { initials } from "@/lib/drivers";
 
 export function useAuth() {
   const { token, user } = useUi();
@@ -23,9 +22,7 @@ export function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const login = useMutation({
-    mutationFn: () => post<{ token: string; user: SessionUser }>(
-      "/v1/auth/login", null, { email: email.trim(), password }),
+  const login = useLoginMutation({
     onSuccess: (res) => {
       setAuth(res.token, res.user);
       qc.invalidateQueries();
@@ -34,7 +31,7 @@ export function LoginForm() {
     },
   });
   return (
-    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); login.mutate(); }}>
+    <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); login.mutate({ email, password }); }}>
       <label>
         <span className="label">{t(lang, "email")}</span>
         <input className="input" dir="ltr" type="email" autoComplete="username" required

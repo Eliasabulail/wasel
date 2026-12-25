@@ -4,38 +4,30 @@
  *  changed: each feature is now its own screen under /more/*. */
 import { useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, type Currency } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { realCompanies, type Company } from "@/lib/models/company";
+import { cashHeldText, moneyText, rateText } from "@/lib/models/format";
+import {
+  useCompanies, useCreateCompanyMutation, useCreateMerchantMutation,
+  useInviteStaffMutation,
+} from "@/lib/queries/companies";
+import { useNotifications } from "@/lib/queries/notifications";
+import { useReports } from "@/lib/queries/reports";
 import { ROLE_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { ChevronIcon } from "@/components/icons";
 
-export interface Tenant {
-  id: string; name: string; plan: string; branch: string;
-  staff: { id: string; name: string; email: string; role: string }[];
-  merchants: { id: string; name: string }[];
-}
-interface Reports {
-  successRate: number; delivered: number; failed: number;
-  failureReasons: Record<string, number>;
-  drivers: { id: string; name: string; activeStops: number; deliveredToday: number; cashHeld: Record<string, number> }[];
-  codAgeing: { trackingNumber: string; merchantName: string; codMinor: number; currency: Currency; days: number }[];
-}
+export type Tenant = Company;
+export { realCompanies };
 
 export const canManage = (role?: string) => role === "platform_admin" || role === "company_owner";
 export const canReport = (role?: string) =>
   !!role && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(role);
 
 export function useTenants() {
-  const { token, user } = useUi();
-  return useQuery({
-    queryKey: ["tenants", user?.id],
-    enabled: !!user && canManage(user.role),
-    queryFn: () => api<Tenant[]>("/v1/tenants", token),
-  });
+  const user = useUi((s) => s.user);
+  return useCompanies(!!user && canManage(user.role));
 }
-export const realCompanies = (tenants?: Tenant[]) => (tenants ?? []).filter((tn) => tn.id !== "platform");
 
 export function BackToMore() {
   const lang = useUi((s) => s.lang);
@@ -47,18 +39,15 @@ export function BackToMore() {
 }
 
 export function ReportsSection() {
-  const { lang, token, user } = useUi();
-  const reports = useQuery({
-    queryKey: ["reports", user?.id], enabled: canReport(user?.role),
-    queryFn: () => api<Reports>("/v1/reports", token),
-  });
+  const { lang, user } = useUi();
+  const reports = useReports(canReport(user?.role));
   const r = reports.data;
   if (!canReport(user?.role)) return <p className="card text-navy/50">{t(lang, "noData")}</p>;
   if (!r) return <p className="card text-navy/50">…</p>;
   return (
     <>
       <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-[1.6rem] bg-navy p-4 text-white shadow-card"><p className="text-3xl font-black text-lime2">{r.successRate}%</p><p className="text-sm text-white/70">{t(lang, "successRate")}</p></div>
+        <div className="rounded-[1.6rem] bg-navy p-4 text-white shadow-card"><p className="text-3xl font-black text-lime2">{rateText(r.successRate)}</p><p className="text-sm text-white/70">{t(lang, "successRate")}</p></div>
         <div className="card"><p className="text-3xl font-black">{r.delivered}</p><p className="text-sm text-navy/60">{t(lang, "delivered")}</p></div>
         <div className="card"><p className="text-3xl font-black text-coral">{r.failed}</p><p className="text-sm text-navy/60">{t(lang, "failed")}</p></div>
       </div>
@@ -72,12 +61,12 @@ export function ReportsSection() {
         {r.drivers.length === 0 && <p className="card text-navy/50 sm:col-span-3">{t(lang, "noData")}</p>}
         {r.drivers.map((d) => <div key={d.id} className="card"><p className="flex items-center gap-2.5"><span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-navy font-black text-lime2">{d.name.charAt(0)}</span><b>{d.name}</b></p>
           <p className="text-sm text-navy/60">{d.deliveredToday} {t(lang, "delivered")} · {d.activeStops} active</p>
-          <p className="text-sm font-bold">{t(lang, "cashHeld")}: {Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as Currency, lang)).join(" · ") || "₪ 0"}</p></div>)}
+          <p className="text-sm font-bold">{t(lang, "cashHeld")}: {cashHeldText(d.cashHeld, lang)}</p></div>)}
       </div>
       <h2 className="section-title">{t(lang, "codAgeing")} ({t(lang, "codAgeingNote")})</h2>
       <div className="card space-y-1 text-sm">
         {r.codAgeing.slice(0, 12).map((a) => <p key={a.trackingNumber} className="flex justify-between gap-2">
-          <span>{a.trackingNumber} · {a.merchantName}</span><b>{formatMoney(a.codMinor, a.currency, lang)} · {a.days}d</b></p>)}
+          <span>{a.trackingNumber} · {a.merchantName}</span><b>{moneyText(a.codMinor, a.currency, lang)} · {a.days}d</b></p>)}
         {r.codAgeing.length === 0 && <p className="text-navy/50">{t(lang, "noData")}</p>}
       </div>
     </>
@@ -85,13 +74,12 @@ export function ReportsSection() {
 }
 
 export function CompaniesSection() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const tenants = useTenants();
   const [company, setCompany] = useState({ name: "", branch: "", ownerName: "", ownerEmail: "", ownerPassword: "" });
   const [msg, setMsg] = useState("");
-  const companyMut = useMutation({
-    mutationFn: () => post<{ name: string }>("/v1/tenants", token, company),
+  const companyMut = useCreateCompanyMutation({
     onSuccess: (r) => {
       setMsg(`Company created: ${r.name}`);
       setCompany({ name: "", branch: "", ownerName: "", ownerEmail: "", ownerPassword: "" });
@@ -115,7 +103,7 @@ export function CompaniesSection() {
         </section>
       ))}
       {user?.role === "platform_admin" && (
-        <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); companyMut.mutate(); }}>
+        <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); companyMut.mutate(company); }}>
           <h3 className="font-black sm:col-span-2">{t(lang, "createCompany")}</h3>
           <input className="input" placeholder={t(lang, "companyName")} required value={company.name} onChange={(e) => setCompany({ ...company, name: e.target.value })} />
           <input className="input" placeholder={t(lang, "branch")} value={company.branch} onChange={(e) => setCompany({ ...company, branch: e.target.value })} />
@@ -130,14 +118,12 @@ export function CompaniesSection() {
 }
 
 export function MerchantsSection() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const tenants = useTenants();
   const [merchant, setMerchant] = useState({ name: "", contact: "", tenantId: "" });
   const [msg, setMsg] = useState("");
-  const merchantMut = useMutation({
-    mutationFn: () => post<{ name: string }>("/v1/merchants", token,
-      { ...merchant, tenantId: merchant.tenantId || undefined }),
+  const merchantMut = useCreateMerchantMutation({
     onSuccess: (r) => { setMsg(`Merchant added: ${r.name}`); setMerchant({ name: "", contact: "", tenantId: "" }); qc.invalidateQueries(); },
     onError: (e: Error) => setMsg(e.message),
   });
@@ -153,7 +139,7 @@ export function MerchantsSection() {
         </section>
       ))}
       {companies.length === 0 && <p className="card text-navy/50">{t(lang, "noCompaniesYet")}</p>}
-      <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); merchantMut.mutate(); }}>
+      <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); merchantMut.mutate(merchant); }}>
         <h3 className="font-black sm:col-span-2">{t(lang, "addMerchant")}</h3>
         {user?.role === "platform_admin" && (
           <select className="input" required value={merchant.tenantId} onChange={(e) => setMerchant({ ...merchant, tenantId: e.target.value })}>
@@ -170,14 +156,12 @@ export function MerchantsSection() {
 }
 
 export function StaffSection() {
-  const { lang, token, user } = useUi();
+  const { lang, user } = useUi();
   const qc = useQueryClient();
   const tenants = useTenants();
   const [invite, setInvite] = useState({ name: "", email: "", role: "driver", password: "", tenantId: "" });
   const [msg, setMsg] = useState("");
-  const inviteMut = useMutation({
-    mutationFn: () => post<{ note: string }>("/v1/tenants/staff", token,
-      { ...invite, tenantId: invite.tenantId || undefined }),
+  const inviteMut = useInviteStaffMutation({
     onSuccess: (r) => { setMsg(r.note); setInvite({ ...invite, password: "" }); qc.invalidateQueries(); },
     onError: (e: Error) => setMsg(e.message),
   });
@@ -197,7 +181,7 @@ export function StaffSection() {
           </ul>
         </section>
       ))}
-      <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); inviteMut.mutate(); }}>
+      <form className="card mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); inviteMut.mutate(invite); }}>
         <h3 className="font-black sm:col-span-2">{t(lang, "inviteStaff")}</h3>
         {user?.role === "platform_admin" && (
           <select className="input" value={invite.tenantId} onChange={(e) => setInvite({ ...invite, tenantId: e.target.value })}>
@@ -218,11 +202,8 @@ export function StaffSection() {
 }
 
 export function NotificationsSection() {
-  const { lang, token, user } = useUi();
-  const notifications = useQuery({
-    queryKey: ["notifications", user?.id], enabled: !!user,
-    queryFn: () => api<{ id: string; channel: string; message: string; createdAt: string }[]>("/v1/notifications", token),
-  });
+  const { lang, user } = useUi();
+  const notifications = useNotifications(!!user);
   return (
     <>
       <p className="mb-2 text-sm text-navy/60">{t(lang, "notificationsNote")}</p>

@@ -1,14 +1,14 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatMoney, toMinor, type Shipment } from "@wasel/shared";
-import { api, post } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Shipment } from "@wasel/shared";
+import { transitionShipment } from "@/lib/adapters/shipments.adapter";
+import { cashHeldText, minorInputText, moneyText, parseMajorToMinor } from "@/lib/models/format";
+import { useDriverStops, useSyncDriverQueueMutation } from "@/lib/queries/drivers";
 import { t } from "@/lib/i18n";
 import { isOffline, useUi, type QueuedAction } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
 import { ArrowIcon, NavIcon, PhoneIcon, ScanIcon } from "@/components/icons";
-
-interface Stops { driver: string; stops: Shipment[]; cashHeld: Record<string, number> }
 
 function RouteMap({ stops, current }: { stops: Shipment[]; current: number }) {
   const pts = stops.slice(0, 6).map((_, i) => [40 + i * 52, 230 - i * 38] as const);
@@ -59,10 +59,7 @@ export default function DriverPage() {
   }, []);
   const offline = isOffline(simulateOffline) || !online;
 
-  const stops = useQuery({
-    queryKey: ["driver-stops", user?.id], enabled: user?.role === "driver",
-    queryFn: () => api<Stops>("/v1/driver/stops", token),
-  });
+  const stops = useDriverStops(user?.role === "driver");
   const list = stops.data?.stops ?? [];
   const current = list[Math.min(index, Math.max(0, list.length - 1))];
   const next = list[Math.min(index + 1, Math.max(0, list.length - 1))];
@@ -76,12 +73,11 @@ export default function DriverPage() {
       return;
     }
     try {
-      await post(`/v1/shipments/${action.shipmentId}/transitions`, token, full);
+      await transitionShipment(token, action.shipmentId, full);
       qc.invalidateQueries(); setSheet("none"); setMsg("Saved.");
     } catch (e) { setMsg((e as Error).message); }
   }
-  const sync = useMutation({
-    mutationFn: () => post<{ results: { status: string; error?: string; detail?: string }[] }>("/v1/driver/sync", token, { actions: queue }),
+  const sync = useSyncDriverQueueMutation({
     onSuccess: (r) => {
       setQueue([]);
       qc.invalidateQueries();
@@ -104,7 +100,7 @@ export default function DriverPage() {
         <button className="pill" onClick={() => setOffline(!simulateOffline)}>
           {simulateOffline ? t(lang, "goOnline") : t(lang, "goOffline")}
         </button>
-        {queue.length > 0 && !offline && <button className="btn-lime !py-2" onClick={() => sync.mutate()}>{t(lang, "syncNow")} ({queue.length})</button>}
+        {queue.length > 0 && !offline && <button className="btn-lime !py-2" onClick={() => sync.mutate(queue)}>{t(lang, "syncNow")} ({queue.length})</button>}
       </div>
       {msg && <p className="msg-ok" role="status">{msg}</p>}
       {queue.length > 0 && (
@@ -133,7 +129,7 @@ export default function DriverPage() {
                 <p className="text-navy/60">{current.area}, {current.landmark} · {current.city}</p>
                 <p className="mt-1 flex gap-2 text-sm"><b>{current.trackingNumber}</b><StatusPill status={current.status} /></p>
               </div>
-              {current.codMinor > 0 && <p className="whitespace-nowrap text-xl font-black">{formatMoney(current.codMinor, current.currency, lang)}</p>}
+              {current.codMinor > 0 && <p className="whitespace-nowrap text-xl font-black">{moneyText(current.codMinor, current.currency, lang)}</p>}
             </div>
             <div className="mt-4 grid grid-cols-3 gap-2">
               <a className="pill text-center" href={`tel:${current.recipientPhone}`}><PhoneIcon className="h-4 w-4" />{t(lang, "call")}</a>
@@ -155,7 +151,7 @@ export default function DriverPage() {
               </button>
             )}
             {current.status === "out_for_delivery" && (
-              <button className="btn-lime mt-3 w-full !py-4 text-lg" onClick={() => { setCollected(String(current.codMinor / 100)); setSheet("deliver"); }}>
+              <button className="btn-lime mt-3 w-full !py-4 text-lg" onClick={() => { setCollected(minorInputText(current.codMinor, current.currency)); setSheet("deliver"); }}>
                 <ScanIcon /> {t(lang, "scanDeliver")} <ArrowIcon />
               </button>
             )}
@@ -205,7 +201,7 @@ export default function DriverPage() {
                   proofType: code ? "code" : signature ? "signature" : "photo",
                   proofCode: code || undefined, signatureData: signature || undefined,
                   photoName: photoName || undefined,
-                  collectedMinor: current.codMinor > 0 ? toMinor(Number(collected || 0), current.currency) : undefined,
+                  collectedMinor: current.codMinor > 0 ? parseMajorToMinor(collected, current.currency) : undefined,
                 })}>{t(lang, "confirmDelivery")}</button>
               </div>
             )}
@@ -216,7 +212,7 @@ export default function DriverPage() {
               <button className="pill !min-h-[44px] disabled:opacity-30" disabled={index >= list.length - 1} onClick={() => setIndex(index + 1)}>Next<ArrowIcon className="h-3.5 w-3.5" /></button>
             </div>
             <p className="mt-2 text-end text-sm font-bold">
-              {t(lang, "cashHeld")} {Object.entries(stops.data?.cashHeld ?? {}).map(([c, v]) => formatMoney(v, c as never, lang)).join(" · ") || "₪ 0"}
+              {t(lang, "cashHeld")} {cashHeldText(stops.data?.cashHeld, lang)}
             </p>
           </div>
         </section>
