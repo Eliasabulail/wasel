@@ -60,4 +60,8 @@ export interface ShipmentEvent {
 export interface SessionUser {
   id: string; tenantId: string; tenantName: string; name: string;
   email: string; role: Role; merchantId?: string; branch?: string;
+  /** Driver profile (also usable for other staff). active=false blocks
+   *  login and new assignments. Undefined active means active (legacy). */
+  phone?: string; zone?: string; vehicle?: string; plate?: string;
+  active?: boolean; lastActivityAt?: string;
 }

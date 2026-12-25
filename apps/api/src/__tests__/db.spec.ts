@@ -29,7 +29,10 @@ describe("storage selection", () => {
 describe("migrations + schema", () => {
   it("versioned migrations exist in order and cover every business table", () => {
     const migrations = readMigrations();
-    expect(migrations.map((m) => m.version)).toEqual(["0001_init", "0002_rls"]);
+    expect(migrations.map((m) => m.version)).toEqual(["0001_init", "0002_rls", "0003_driver_profile"]);
+    const driverProfile = migrations[2]!.sqlText;
+    for (const col of ["phone", "zone", "vehicle", "plate", "active", "last_activity_at"])
+      expect(driverProfile).toContain(`add column if not exists ${col}`);
     const init = migrations[0]!.sqlText;
     const rls = migrations[1]!.sqlText;
     for (const table of schema.BUSINESS_TABLES) {

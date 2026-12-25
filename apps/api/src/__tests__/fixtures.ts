@@ -34,7 +34,11 @@ export function createFixtureState(): InMemoryState {
     repo.users.set(id, {
       id, tenantId, tenantName: repo.tenants.get(tenantId)!.name, name, email,
       role: role as never, merchantId, branch: repo.tenants.get(tenantId)!.branch,
-      passwordHash: PW_HASH,
+      passwordHash: PW_HASH, active: true,
+      ...(role === "driver" ? {
+        phone: "+97059900000" + id.length, zone: tenantId === "t2" ? "Hebron" : "Ramallah",
+        vehicle: "Kia Picanto", plate: "6-1234-56",
+      } : {}),
     });
   }
   repo.merchants.set("m-souqly", { id: "m-souqly", tenantId: "t1", name: "Souqly", contact: "merchant@souqly.ps" });

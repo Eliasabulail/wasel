@@ -20,7 +20,8 @@ export default function CashPage() {
   const [msg, setMsg] = useState("");
   const handovers = useQuery({ queryKey: ["handovers", user?.id], enabled: !!user, queryFn: () => api<Handover[]>("/v1/handovers", token) });
   const settlements = useQuery({ queryKey: ["settlements", user?.id], enabled: !!user, queryFn: () => api<Settlement[]>("/v1/settlements", token) });
-  const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: !!user, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
+  const canDrivers = !!user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
+  const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: canDrivers, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
   const merchants = useQuery({ queryKey: ["merchants", user?.id], enabled: !!user, queryFn: () => api<{ id: string; name: string }[]>("/v1/merchants", token) });
   const done = (m: string) => { qc.invalidateQueries(); setMsg(m); };
   const approve = useMutation({

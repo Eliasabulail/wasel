@@ -230,6 +230,9 @@ export class PostgresRepository implements Repository {
       id: schema.users.id, tenantId: schema.users.tenantId,
       tenantName: schema.tenants.name, name: schema.users.name,
       email: schema.users.email, passwordHash: schema.users.passwordHash,
+      phone: schema.users.phone, zone: schema.users.zone,
+      vehicle: schema.users.vehicle, plate: schema.users.plate,
+      active: schema.users.active, lastActivityAt: schema.users.lastActivityAt,
       role: schema.memberships.role, merchantId: schema.memberships.merchantId,
       branch: schema.branches.name,
     }).from(schema.users)
@@ -244,6 +247,10 @@ export class PostgresRepository implements Repository {
       id: r.id, tenantId: r.tenantId, tenantName: r.tenantName, name: r.name,
       email: r.email, role: (r.role ?? "dispatcher") as Role,
       merchantId: r.merchantId ?? undefined, branch: r.branch ?? undefined,
+      phone: r.phone ?? undefined, zone: r.zone ?? undefined,
+      vehicle: r.vehicle ?? undefined, plate: r.plate ?? undefined,
+      active: r.active ?? true,
+      lastActivityAt: r.lastActivityAt ? new Date(r.lastActivityAt).toISOString() : undefined,
       passwordHash: r.passwordHash,
     };
   }
@@ -274,6 +281,10 @@ export class PostgresRepository implements Repository {
       await tx.insert(schema.users).values({
         id: user.id, tenantId: user.tenantId, name: user.name, email: user.email,
         passwordHash: user.passwordHash,
+        phone: user.phone ?? null, zone: user.zone ?? null,
+        vehicle: user.vehicle ?? null, plate: user.plate ?? null,
+        active: user.active !== false,
+        lastActivityAt: user.lastActivityAt ? new Date(user.lastActivityAt) : null,
       });
       let branchId: string | null = null;
       if (user.branch) {
@@ -300,6 +311,10 @@ export class PostgresRepository implements Repository {
     await this.run(ctx, async (tx) => {
       await tx.update(schema.users).set({
         name: user.name, email: user.email, passwordHash: user.passwordHash,
+        phone: user.phone ?? null, zone: user.zone ?? null,
+        vehicle: user.vehicle ?? null, plate: user.plate ?? null,
+        active: user.active !== false,
+        lastActivityAt: user.lastActivityAt ? new Date(user.lastActivityAt) : null,
       }).where(eq(schema.users.id, user.id));
       await tx.insert(schema.memberships).values({
         id: `mem-${user.id}`, tenantId: user.tenantId, userId: user.id,

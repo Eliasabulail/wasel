@@ -60,6 +60,13 @@ pnpm build
   shown once) with idempotency keys. Printable label with QR code.
 - Delivery fee from zone + service + weight price rules.
 - Dispatcher board with "Needs you now" exceptions, filters, bulk assign.
+- Driver management (Drivers tab for admin/owner/dispatcher; accountant
+  read-only; the Driver stops tab exists only for driver accounts): list with
+  search + status/zone/company filters, create/edit (phone, zone, vehicle,
+  plate), activate/deactivate (blocks login + assignment, returns assigned
+  parcels to the pool), admin password reset, driver detail with today's
+  stops, assign/unassign, performance, failure reasons, cash held per
+  currency and handovers.
 - Driver PWA: ordered stops, call/navigate, scan-or-type tracking code,
   offline queue (localStorage + online/offline toggle + `navigator.onLine`)
   syncing via `POST /v1/driver/sync` with client event IDs, dedupe and

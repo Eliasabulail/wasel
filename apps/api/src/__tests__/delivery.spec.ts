@@ -241,3 +241,118 @@ describe("admin bootstrap + change password (no demo data)", () => {
     expect(company.owner?.email).toBe("owner@acme.ps");
   });
 });
+
+describe("driver management", () => {
+  it("RBAC: driver/merchant cannot access; accountant is read-only", async () => {
+    const svc = makeService();
+    const driver = await login(svc, "yousef@wasel.ps");
+    const merchant = await login(svc, "merchant@souqly.ps");
+    const accountant = await login(svc, "accounts@wasel.ps");
+    await expect(svc.drivers(driver)).rejects.toThrow(/cannot do this/);
+    await expect(svc.drivers(merchant)).rejects.toThrow(/cannot do this/);
+    await expect(svc.driverDetail(driver, "u-ahmad")).rejects.toThrow(/cannot do this/);
+    const rows = await svc.drivers(accountant);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0]).toHaveProperty("cashHeld");
+    await expect(svc.createDriver(accountant, {
+      name: "Nope", email: "nope@wasel.ps", phone: "+970599111222", password: "driver-pass-1",
+    })).rejects.toThrow(/cannot do this/);
+    await expect(svc.setDriverActive(accountant, "u-yousef", false)).rejects.toThrow(/cannot do this/);
+    await expect(svc.resetDriverPassword(accountant, "u-yousef", "new-pass-123")).rejects.toThrow(/cannot do this/);
+  });
+
+  it("tenant isolation: dispatcher sees only own drivers; platform admin filters by company", async () => {
+    const svc = makeService();
+    const dispatch = await login(svc, "dispatch@wasel.ps");
+    const admin = await login(svc, "admin@wasel.ps");
+    const rows = await svc.drivers(dispatch);
+    expect(rows.every((r) => r.tenantId === "t1")).toBe(true);
+    await expect(svc.driverDetail(dispatch, "u-t2-driver")).rejects.toThrow(/not found/);
+    const all = await svc.drivers(admin);
+    expect(all.some((r) => r.tenantId === "t2")).toBe(true);
+    const t2 = await svc.drivers(admin, { tenantId: "t2" });
+    expect(t2).toHaveLength(1);
+    expect(t2[0]!.name).toBe("Tariq");
+    const searched = await svc.drivers(admin, { search: "yousef" });
+    expect(searched.map((r) => r.id)).toEqual(["u-yousef"]);
+  });
+
+  it("create/edit driver; driver logs in and sees only own stops", async () => {
+    const svc = makeService();
+    const dispatch = await login(svc, "dispatch@wasel.ps");
+    const created = await svc.createDriver(dispatch, {
+      name: "New Driver", email: "new@wasel.ps", phone: "+970599333444",
+      password: "driver-pass-1", zone: "Nablus", vehicle: "Hyundai Accent", plate: "6-9999-11",
+    });
+    expect(created.active).toBe(true);
+    expect(created.zone).toBe("Nablus");
+    await expect(svc.createDriver(dispatch, {
+      name: "Dup", email: "new@wasel.ps", phone: "+970599333444", password: "driver-pass-1",
+    })).rejects.toThrow(/already in use/);
+    const edited = await svc.updateDriver(dispatch, created.id, { zone: "Jenin", phone: "+970599333555" });
+    expect(edited.zone).toBe("Jenin");
+    expect(edited.phone).toBe("+970599333555");
+    const { token } = await svc.login("new@wasel.ps", "driver-pass-1");
+    const me = await svc.authenticate(token);
+    expect(me.role).toBe("driver");
+    const stops = await svc.driverStops(me);
+    expect(stops.stops).toHaveLength(0);
+    // Assign a shipment from the pool, driver sees exactly it.
+    const detail = await svc.driverDetail(dispatch, created.id);
+    expect(detail.unassigned.length).toBeGreaterThan(0);
+    const target = detail.unassigned[0]!;
+    const res = await svc.assignToDriver(dispatch, created.id, [target.id]);
+    expect(res.results[0]!.ok).toBe(true);
+    const after = await svc.driverStops(me);
+    expect(after.stops.map((s) => s.id)).toEqual([target.id]);
+    // Unassign returns it to the pool.
+    const removed = await svc.unassignFromDriver(dispatch, created.id, target.id);
+    expect(removed.status).toBe("created");
+    expect(removed.driverId).toBeUndefined();
+  });
+
+  it("deactivate blocks login + assignment, returns assigned parcels, revokes sessions", async () => {
+    const svc = makeService();
+    const dispatch = await login(svc, "dispatch@wasel.ps");
+    const { token } = await svc.login("ahmad@wasel.ps", TEST_PASSWORD);
+    const before = await svc.driverDetail(dispatch, "u-ahmad");
+    const assignedCount = before.stops.filter((s) => s.status === "assigned").length;
+    const result = await svc.setDriverActive(dispatch, "u-ahmad", false);
+    expect(result.active).toBe(false);
+    expect(result.unassignedCount).toBe(assignedCount);
+    await expect(svc.login("ahmad@wasel.ps", TEST_PASSWORD)).rejects.toThrow(/deactivated/);
+    await expect(svc.authenticate(token)).rejects.toThrow(/Login|deactivated/);
+    const pool = (await svc.driverDetail(dispatch, "u-yousef")).unassigned;
+    const assignRes = await svc.assign(dispatch, [pool[0]!.id], "u-ahmad").catch((e: Error) => e);
+    expect(assignRes).toBeInstanceOf(Error);
+    expect((assignRes as Error).message).toMatch(/deactivated/);
+    const inactive = await svc.drivers(dispatch, { status: "inactive" });
+    expect(inactive.map((r) => r.id)).toContain("u-ahmad");
+    // Reactivate restores login.
+    await svc.setDriverActive(dispatch, "u-ahmad", true);
+    await expect(svc.login("ahmad@wasel.ps", TEST_PASSWORD)).resolves.toBeTruthy();
+  });
+
+  it("admin reset password revokes sessions; old password fails, new works", async () => {
+    const svc = makeService();
+    const owner = await login(svc, "owner@wasel.ps");
+    const { token } = await svc.login("sami@wasel.ps", TEST_PASSWORD);
+    await svc.resetDriverPassword(owner, "u-sami", "reset-pass-99");
+    await expect(svc.authenticate(token)).rejects.toThrow(/Login/);
+    await expect(svc.login("sami@wasel.ps", TEST_PASSWORD)).rejects.toThrow(/Invalid/);
+    await expect(svc.login("sami@wasel.ps", "reset-pass-99")).resolves.toBeTruthy();
+    await expect(svc.resetDriverPassword(owner, "u-sami", "short")).rejects.toThrow(/at least 8/);
+  });
+
+  it("detail carries stops, history, failure reasons, handovers, per-currency cash", async () => {
+    const svc = makeService();
+    const dispatch = await login(svc, "dispatch@wasel.ps");
+    const detail = await svc.driverDetail(dispatch, "u-yousef");
+    expect(detail.stops.length).toBeGreaterThan(0);
+    expect(detail.history.length).toBeGreaterThan(0);
+    expect(detail.handovers.length).toBeGreaterThan(0);
+    expect(detail.cashHeld).toHaveProperty("ILS");
+    expect(detail.successRate).toBeGreaterThanOrEqual(0);
+    expect(detail.phone).toBeTruthy();
+  });
+});

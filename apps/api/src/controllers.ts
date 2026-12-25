@@ -48,7 +48,36 @@ export class V1Controller {
   private user(auth?: string, apiKey?: string) { return this.svc.authenticate(auth, apiKey); }
 
   @Get("board") board(@Headers("authorization") a?: string) { return wrap(async () => this.svc.board(await this.user(a))); }
-  @Get("drivers") drivers(@Headers("authorization") a?: string) { return wrap(async () => this.svc.drivers(await this.user(a))); }
+  @Get("drivers") drivers(@Headers("authorization") a: string, @Query() q: Record<string, string>) {
+    return wrap(async () => this.svc.drivers(await this.user(a), q));
+  }
+  @Post("drivers") createDriver(@Headers("authorization") a: string, @Body() b: never) {
+    return wrap(async () => this.svc.createDriver(await this.user(a), b));
+  }
+  @Get("drivers/:id") driverDetail(@Headers("authorization") a: string, @Param("id") id: string) {
+    return wrap(async () => this.svc.driverDetail(await this.user(a), id));
+  }
+  @Patch("drivers/:id") updateDriver(@Headers("authorization") a: string, @Param("id") id: string, @Body() b: never) {
+    return wrap(async () => this.svc.updateDriver(await this.user(a), id, b));
+  }
+  @Post("drivers/:id/activate") activateDriver(@Headers("authorization") a: string, @Param("id") id: string) {
+    return wrap(async () => this.svc.setDriverActive(await this.user(a), id, true));
+  }
+  @Post("drivers/:id/deactivate") deactivateDriver(@Headers("authorization") a: string, @Param("id") id: string) {
+    return wrap(async () => this.svc.setDriverActive(await this.user(a), id, false));
+  }
+  @Post("drivers/:id/reset-password") resetDriverPassword(
+    @Headers("authorization") a: string, @Param("id") id: string, @Body() b: { newPassword: string }) {
+    return wrap(async () => this.svc.resetDriverPassword(await this.user(a), id, b.newPassword ?? ""));
+  }
+  @Post("drivers/:id/assign") assignToDriver(
+    @Headers("authorization") a: string, @Param("id") id: string, @Body() b: { shipmentIds: string[] }) {
+    return wrap(async () => this.svc.assignToDriver(await this.user(a), id, b.shipmentIds ?? []));
+  }
+  @Post("drivers/:id/unassign") unassignFromDriver(
+    @Headers("authorization") a: string, @Param("id") id: string, @Body() b: { shipmentId: string }) {
+    return wrap(async () => this.svc.unassignFromDriver(await this.user(a), id, b.shipmentId ?? ""));
+  }
   @Get("price-rules") priceRules(@Headers("authorization") a?: string) { return wrap(async () => this.svc.priceRules(await this.user(a))); }
   @Get("notifications") notifications(@Headers("authorization") a?: string) { return wrap(async () => this.svc.notifications(await this.user(a))); }
   @Get("reports") reports(@Headers("authorization") a?: string) { return wrap(async () => this.svc.reports(await this.user(a))); }
@@ -58,10 +87,11 @@ export class V1Controller {
     return wrap(async () => this.svc.createTenant(await this.user(a), b));
   }
   @Post("tenants/staff") invite(@Headers("authorization") a: string, @Body() b: never) {
-    const body = b as { name: string; email: string; role: never; password: string; tenantId?: string; merchantId?: string };
+    const body = b as { name: string; email: string; role: never; password: string; tenantId?: string; merchantId?: string; phone?: string; zone?: string; vehicle?: string; plate?: string };
     return wrap(async () => this.svc.inviteStaff(
       await this.user(a), body.name, body.email, body.role,
-      body.password ?? "", body.tenantId, body.merchantId));
+      body.password ?? "", body.tenantId, body.merchantId,
+      { phone: body.phone, zone: body.zone, vehicle: body.vehicle, plate: body.plate }));
   }
   @Get("merchants") merchants(@Headers("authorization") a?: string) {
     return wrap(async () => this.svc.merchants(await this.user(a)));

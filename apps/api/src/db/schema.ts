@@ -41,6 +41,12 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   email: text("email").notNull(),
   passwordHash: text("password_hash").notNull(),
+  phone: text("phone"),
+  zone: text("zone"),
+  vehicle: text("vehicle"),
+  plate: text("plate"),
+  active: boolean("active").notNull().default(true),
+  lastActivityAt: ts("last_activity_at"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("users_email_uq").on(t.email), index("users_tenant_idx").on(t.tenantId)]);
 

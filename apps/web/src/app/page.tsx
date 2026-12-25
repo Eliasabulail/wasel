@@ -14,7 +14,7 @@ interface Board {
   needsYou: { kind: string; count: number; title: string; detail: string; action: string; shipmentId?: string; handoverId?: string }[];
   conflicts: { id: string; detail: string }[];
 }
-interface DriverRow { id: string; name: string; activeStops: number; deliveredToday: number; cashHeld: Record<string, number> }
+interface DriverRow { id: string; name: string; active?: boolean; activeStops: number; deliveredToday: number; cashHeld: Record<string, number> }
 
 export default function BoardPage() {
   const { lang, token, user } = useUi();
@@ -26,7 +26,7 @@ export default function BoardPage() {
   const canBoard = user && ["platform_admin", "company_owner", "dispatcher", "accountant"].includes(user.role);
 
   const board = useQuery({ queryKey: ["board", user?.id], enabled: !!canBoard, queryFn: () => api<Board>("/v1/board", token) });
-  const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: !!user, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
+  const drivers = useQuery({ queryKey: ["drivers", user?.id], enabled: !!canBoard, queryFn: () => api<DriverRow[]>("/v1/drivers", token) });
   const qs = new URLSearchParams({ limit: "60", ...(status && { status }), ...(zone && { zone }), ...(driverId && { driverId }), ...(search && { search }) });
   const shipments = useQuery({
     queryKey: ["shipments", user?.id, qs.toString()], enabled: !!user,
@@ -145,7 +145,7 @@ export default function BoardPage() {
               <b>{selected.length} selected</b>
               <select className="input !w-auto flex-1" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
                 <option value="">{t(lang, "selectDriver")}</option>
-                {(drivers.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                {(drivers.data ?? []).filter((d) => d.active !== false).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
               </select>
               <button className="btn-lime" disabled={!assignTo} onClick={() => assign.mutate()}>{t(lang, "bulkAssign")}</button>
             </div>
@@ -181,14 +181,14 @@ export default function BoardPage() {
           <div className="grid gap-2 sm:grid-cols-3">
             {drivers.data?.length === 0 && <p className="card text-navy/50 sm:col-span-3">{t(lang, "noData")}</p>}
             {(drivers.data ?? []).map((d) => (
-              <div key={d.id} className="card">
+              <Link key={d.id} href={`/drivers/${d.id}`} className="card block">
                 <p className="flex items-center gap-2.5">
                   <span aria-hidden className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-navy font-black text-lime2">{d.name.charAt(0)}</span>
                   <b>{d.name}</b>
                 </p>
                 <p className="text-sm text-navy/60">{d.activeStops} active · {d.deliveredToday} {t(lang, "delivered")}</p>
                 <p className="text-sm font-bold">{t(lang, "cashHeld")}: {Object.entries(d.cashHeld).map(([c, v]) => formatMoney(v, c as never, lang)).join(" · ") || "₪ 0"}</p>
-              </div>
+              </Link>
             ))}
           </div>
 

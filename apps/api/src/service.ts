@@ -101,7 +101,10 @@ export class DeliveryService implements OnModuleInit {
       this.recordFailure(key);
       throw err(401, "Invalid email or password");
     }
+    if (user.active === false) throw err(403, "This account is deactivated. Contact your dispatcher.");
     this.loginFailures.delete(key);
+    user.lastActivityAt = new Date().toISOString();
+    await this.repo.updateUser(PLATFORM, user);
     if (isLegacyPasswordHash(user.passwordHash)) {
       user.passwordHash = hashPassword(password);
       await this.repo.updateUser(PLATFORM, user);
@@ -149,6 +152,7 @@ export class DeliveryService implements OnModuleInit {
       : undefined;
     const user = userId ? await this.repo.getUser(PLATFORM, userId) : undefined;
     if (!user) throw err(401, "Login required");
+    if (user.active === false) throw err(403, "This account is deactivated. Contact your dispatcher.");
     const { passwordHash: _p, ...safe } = user;
     return safe;
   }
@@ -372,10 +376,13 @@ export class DeliveryService implements OnModuleInit {
     const driver = await this.repo.getUser(ctxOf(user), driverId);
     if (!driver || driver.role !== "driver" || (user.role !== "platform_admin" && driver.tenantId !== user.tenantId))
       throw err(422, "Unknown driver for this company");
+    if (driver.active === false) throw err(422, `${driver.name} is deactivated and cannot be assigned shipments`);
     const results = [];
     for (const id of shipmentIds) {
       try {
         const s = await this.getShipment(user, id);
+        if (s.tenantId !== driver.tenantId)
+          throw err(422, "Shipment belongs to a different company than the driver");
         if (!["created", "assigned", "failed_attempt"].includes(s.status))
           throw err(422, `Cannot assign a ${s.status} shipment`);
         const from = s.status;
@@ -418,18 +425,233 @@ export class DeliveryService implements OnModuleInit {
     };
   }
 
-  async drivers(user: SessionUser) {
-    const rows = await this.visibleShipments(user);
+  // ---------- driver management ----------
+  /** Read: platform admin / owner / dispatcher / accountant (read-only).
+   *  Manage (create/edit/deactivate/reset/assign): admin / owner / dispatcher.
+   *  Driver and merchant roles have no access to driver management. */
+  private requireDriverRead(user: SessionUser) {
+    requireRole(user, ["company_owner", "dispatcher", "accountant"]);
+  }
+  private requireDriverManage(user: SessionUser) {
+    requireRole(user, ["company_owner", "dispatcher"]);
+  }
+  private async scopedDriver(user: SessionUser, id: string): Promise<User> {
+    const d = await this.repo.getUser(PLATFORM, id);
+    if (!d || d.role !== "driver"
+      || (user.role !== "platform_admin" && d.tenantId !== user.tenantId))
+      throw err(404, "Driver not found");
+    return d;
+  }
+  private driverRow(
+    d: User, shipments: InternalShipment[],
+    collections: { driverId: string; amountMinor: number; currency: Currency; handoverId?: string; createdAt: string }[],
+    events: { actorId: string; createdAt: string }[],
+  ) {
+    const mine = shipments.filter((x) => x.driverId === d.id);
+    const today = new Date().toISOString().slice(0, 10);
+    const activeStops = mine.filter((x) =>
+      ["assigned", "picked_up", "at_hub", "out_for_delivery"].includes(x.status)).length;
+    const deliveredToday = mine.filter((x) => x.status === "delivered" && x.updatedAt.startsWith(today)).length;
+    const failedToday = mine.filter((x) => x.status === "failed_attempt" && x.updatedAt.startsWith(today)).length;
+    const totalDelivered = mine.filter((x) => x.status === "delivered").length;
+    const totalFailed = mine.filter((x) => ["failed_attempt", "returned"].includes(x.status)).length;
+    const lastActivityAt = [d.lastActivityAt,
+      ...events.filter((e) => e.actorId === d.id).map((e) => e.createdAt),
+      ...collections.filter((c) => c.driverId === d.id).map((c) => c.createdAt),
+    ].filter(Boolean).sort().at(-1);
+    return {
+      id: d.id, name: d.name, email: d.email, phone: d.phone ?? "",
+      zone: d.zone ?? "", vehicle: d.vehicle ?? "", plate: d.plate ?? "",
+      active: d.active !== false, tenantId: d.tenantId, tenantName: d.tenantName,
+      branch: d.branch ?? "", lastActivityAt: lastActivityAt ?? null,
+      activeStops, assignedToday: activeStops, deliveredToday, failedToday,
+      stopsToday: activeStops + deliveredToday + failedToday,
+      totalDelivered, totalFailed,
+      attempts: mine.reduce((a, x) => a + x.attempts, 0),
+      successRate: totalDelivered + totalFailed
+        ? Math.round((totalDelivered / (totalDelivered + totalFailed)) * 100) : 100,
+      cashHeld: sumByCurrency(collections.filter((c) => c.driverId === d.id && !c.handoverId)),
+    };
+  }
+  async drivers(user: SessionUser, q: Record<string, string | undefined> = {}) {
+    this.requireDriverRead(user);
+    const shipments = await this.repo.listShipments(ctxOf(user));
     const collections = await this.repo.listCollections(ctxOf(user));
-    return (await this.repo.listUsers(ctxOf(user)))
+    const events = await this.repo.listEvents(ctxOf(user));
+    let rows = (await this.repo.listUsers(ctxOf(user)))
       .filter((u) => u.role === "driver"
         && (user.role === "platform_admin" || u.tenantId === user.tenantId))
-      .map((d) => ({
-        id: d.id, name: d.name, email: d.email,
-        activeStops: rows.filter((s) => s.driverId === d.id && ["assigned", "picked_up", "at_hub", "out_for_delivery"].includes(s.status)).length,
-        deliveredToday: rows.filter((s) => s.driverId === d.id && s.status === "delivered").length,
-        cashHeld: sumByCurrency(collections.filter((c) => c.driverId === d.id && !c.handoverId)),
-      }));
+      .map((d) => this.driverRow(d, shipments, collections, events));
+    if (q.tenantId) rows = rows.filter((r) => r.tenantId === q.tenantId);
+    if (q.status === "active") rows = rows.filter((r) => r.active);
+    if (q.status === "inactive") rows = rows.filter((r) => !r.active);
+    if (q.zone) rows = rows.filter((r) => r.zone === q.zone);
+    if (q.search) {
+      const needle = q.search.toLowerCase();
+      rows = rows.filter((r) => (r.name + r.email + r.phone + r.zone + r.vehicle + r.plate + r.tenantName)
+        .toLowerCase().includes(needle));
+    }
+    return rows.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  }
+  async createDriver(user: SessionUser, input: {
+    name: string; email: string; phone: string; password: string;
+    zone?: string; vehicle?: string; plate?: string; tenantId?: string;
+  }) {
+    this.requireDriverManage(user);
+    if (!input.name?.trim()) throw err(422, "Driver name is required");
+    const email = input.email?.trim().toLowerCase() ?? "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err(422, "A valid driver email is required");
+    if (!input.phone?.trim() || input.phone.trim().length < 7) throw err(422, "Driver phone is required");
+    if (!input.password || input.password.length < 8)
+      throw err(422, "Initial password must be at least 8 characters");
+    if (await this.repo.getUserByEmail(PLATFORM, email)) throw err(422, "Email already in use");
+    const tid = user.role === "platform_admin" ? input.tenantId : user.tenantId;
+    if (!tid) throw err(422, "Choose the company this driver belongs to");
+    const tenant = await this.repo.getTenant(PLATFORM, tid);
+    if (!tenant || tenant.id === PLATFORM_TENANT.id)
+      throw err(422, "Create a company first, then add its drivers");
+    const d: User = {
+      id: uid("u"), tenantId: tid, tenantName: tenant.name, name: input.name.trim(),
+      email, role: "driver", branch: tenant.branch,
+      phone: input.phone.trim(), zone: input.zone?.trim() || undefined,
+      vehicle: input.vehicle?.trim() || undefined, plate: input.plate?.trim() || undefined,
+      active: true, passwordHash: hashPassword(input.password),
+    };
+    await this.repo.insertUser(PLATFORM, d);
+    await this.repo.insertAudit(ctxOf(user), this.auditEntry(user, "driver.create", d.email));
+    return this.driverRow(d, [], [], []);
+  }
+  async driverDetail(user: SessionUser, id: string) {
+    this.requireDriverRead(user);
+    const d = await this.scopedDriver(user, id);
+    const shipments = (await this.repo.listShipments(ctxOf(user)))
+      .filter((x) => x.tenantId === d.tenantId);
+    const collections = await this.repo.listCollections(ctxOf(user));
+    const events = await this.repo.listEvents(ctxOf(user));
+    const mine = shipments.filter((x) => x.driverId === d.id);
+    const failureReasons: Record<string, number> = {};
+    const myIds = new Set(mine.map((x) => x.id));
+    for (const e of events)
+      if (e.to === "failed_attempt" && e.reason && myIds.has(e.shipmentId))
+        failureReasons[e.reason] = (failureReasons[e.reason] ?? 0) + 1;
+    return {
+      ...this.driverRow(d, shipments, collections, events),
+      canManage: user.role !== "accountant",
+      stops: mine
+        .filter((x) => ["assigned", "picked_up", "at_hub", "out_for_delivery", "failed_attempt"].includes(x.status))
+        .sort((a, b) => a.stopOrder - b.stopOrder || a.createdAt.localeCompare(b.createdAt))
+        .map(publicShipment),
+      history: [...mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 30).map(publicShipment),
+      failureReasons,
+      handovers: (await this.repo.listHandovers(ctxOf(user)))
+        .filter((h) => h.driverId === d.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      unassigned: shipments
+        .filter((x) => x.status === "created" && !x.driverId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .slice(0, 50).map(publicShipment),
+    };
+  }
+  async updateDriver(user: SessionUser, id: string, patch: {
+    name?: string; email?: string; phone?: string; zone?: string; vehicle?: string; plate?: string;
+  }) {
+    this.requireDriverManage(user);
+    const d = await this.scopedDriver(user, id);
+    if (patch.name !== undefined) {
+      if (!patch.name.trim()) throw err(422, "Driver name is required");
+      d.name = patch.name.trim();
+    }
+    if (patch.email !== undefined) {
+      const email = patch.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw err(422, "A valid driver email is required");
+      const existing = await this.repo.getUserByEmail(PLATFORM, email);
+      if (existing && existing.id !== d.id) throw err(422, "Email already in use");
+      d.email = email;
+    }
+    if (patch.phone !== undefined) {
+      if (patch.phone.trim().length < 7) throw err(422, "Driver phone is required");
+      d.phone = patch.phone.trim();
+    }
+    if (patch.zone !== undefined) d.zone = patch.zone.trim() || undefined;
+    if (patch.vehicle !== undefined) d.vehicle = patch.vehicle.trim() || undefined;
+    if (patch.plate !== undefined) d.plate = patch.plate.trim() || undefined;
+    await this.repo.updateUser(PLATFORM, d);
+    // Keep denormalised driverName on open shipments in sync.
+    for (const x of await this.repo.listShipments(ctxOf(user)))
+      if (x.driverId === d.id && x.driverName !== d.name) {
+        x.driverName = d.name;
+        await this.repo.updateShipment(ctxOf(user), x);
+      }
+    await this.repo.insertAudit(ctxOf(user), this.auditEntry(user, "driver.update", d.email));
+    return this.driverDetail(user, d.id);
+  }
+  /** Deactivate: blocks login + assignment, revokes sessions, and returns
+   *  not-yet-picked-up (assigned) parcels to the unassigned pool. Parcels
+   *  already with the driver (picked up / out / failed) stay assigned and
+   *  are reported so dispatch can reassign them deliberately. */
+  async setDriverActive(user: SessionUser, id: string, active: boolean) {
+    this.requireDriverManage(user);
+    const d = await this.scopedDriver(user, id);
+    d.active = active;
+    await this.repo.updateUser(PLATFORM, d);
+    let unassignedCount = 0; let stillWithDriver = 0;
+    if (!active) {
+      await this.repo.deleteSessionsForUser(PLATFORM, d.id);
+      for (const x of await this.repo.listShipments(ctxOf(user))) {
+        if (x.driverId !== d.id) continue;
+        if (x.status === "assigned") {
+          x.status = "created"; x.driverId = undefined; x.driverName = undefined;
+          x.version += 1; x.updatedAt = new Date().toISOString();
+          await this.repo.saveShipmentChange(ctxOf(user), {
+            shipment: x,
+            event: this.eventFor(user, x, "assigned", "created", `${d.name} deactivated; returned to unassigned pool`),
+            notifications: this.notificationsFor(x, `${x.trackingNumber} returned to the unassigned pool (${d.name} deactivated).`),
+          });
+          unassignedCount += 1;
+        } else if (["picked_up", "at_hub", "out_for_delivery", "failed_attempt"].includes(x.status)) {
+          stillWithDriver += 1;
+        }
+      }
+    }
+    await this.repo.insertAudit(ctxOf(user),
+      this.auditEntry(user, active ? "driver.activate" : "driver.deactivate", d.email));
+    return { ...(await this.driverDetail(user, d.id)), unassignedCount, stillWithDriver };
+  }
+  async resetDriverPassword(user: SessionUser, id: string, newPassword: string) {
+    this.requireDriverManage(user);
+    const d = await this.scopedDriver(user, id);
+    if (!newPassword || newPassword.length < 8)
+      throw err(422, "New password must be at least 8 characters");
+    d.passwordHash = hashPassword(newPassword);
+    await this.repo.updateUser(PLATFORM, d);
+    await this.repo.deleteSessionsForUser(PLATFORM, d.id);
+    await this.repo.insertAudit(ctxOf(user), this.auditEntry(user, "driver.password_reset", d.email));
+    return { ok: true, note: "Password reset. All driver sessions were signed out." };
+  }
+  async assignToDriver(user: SessionUser, id: string, shipmentIds: string[]) {
+    this.requireDriverManage(user);
+    await this.scopedDriver(user, id);
+    if (!shipmentIds?.length) throw err(422, "Select at least one shipment");
+    return this.assign(user, shipmentIds, id);
+  }
+  async unassignFromDriver(user: SessionUser, id: string, shipmentId: string) {
+    this.requireDriverManage(user);
+    const d = await this.scopedDriver(user, id);
+    const x = await this.getShipment(user, shipmentId);
+    if (x.driverId !== d.id) throw err(422, "Shipment is not assigned to this driver");
+    if (!["assigned", "failed_attempt"].includes(x.status))
+      throw err(422, `Cannot remove a ${x.status} stop — the parcel is already with the driver`);
+    const from = x.status;
+    if (x.status === "assigned") x.status = "created";
+    x.driverId = undefined; x.driverName = undefined;
+    x.version += 1; x.updatedAt = new Date().toISOString();
+    await this.repo.saveShipmentChange(ctxOf(user), {
+      shipment: x,
+      event: this.eventFor(user, x, from, x.status, `Removed from ${d.name} by dispatch`),
+      notifications: this.notificationsFor(x, `${x.trackingNumber} removed from ${d.name}.`),
+    });
+    return publicShipment(x);
   }
 
   async driverStops(user: SessionUser) {
@@ -484,7 +706,8 @@ export class DeliveryService implements OnModuleInit {
       brandingColor: tenant.brandingColor, status: s.status, city: s.city,
       recipientFirstName: s.recipientName.split(" ")[0],
       codMinor: s.codMinor, currency: s.currency, driverName: s.driverName,
-      driverPhone: undefined,
+      driverPhone: s.driverId
+        ? (await this.repo.getUser(PLATFORM, s.driverId))?.phone : undefined,
       deliveryCode: s.status === "out_for_delivery" ? s.proofCode : undefined,
       events,
     };
@@ -509,12 +732,14 @@ export class DeliveryService implements OnModuleInit {
   async createHandover(user: SessionUser, driverId: string, currency: Currency) {
     requireRole(user, ["driver", "accountant", "company_owner", "dispatcher"]);
     const id = user.role === "driver" ? user.id : driverId;
-    const driver = await this.repo.getUser(ctxOf(user), id);
-    if (!driver || driver.tenantId !== user.tenantId) throw err(422, "Unknown driver");
+    const driver = await this.repo.getUser(PLATFORM, id);
+    if (!driver || driver.role !== "driver"
+      || (user.role !== "platform_admin" && driver.tenantId !== user.tenantId))
+      throw err(422, "Unknown driver");
     const cols = (await this.repo.listCollections(ctxOf(user)))
       .filter((c) => c.driverId === id && c.currency === currency && !c.handoverId);
     const h = {
-      id: uid("hov"), tenantId: user.tenantId, driverId: id, driverName: driver.name,
+      id: uid("hov"), tenantId: driver.tenantId, driverId: id, driverName: driver.name,
       date: new Date().toISOString().slice(0, 10), currency,
       expectedMinor: cols.reduce((a, c) => a + c.amountMinor, 0),
       status: "pending" as const, createdAt: new Date().toISOString(),
@@ -535,8 +760,10 @@ export class DeliveryService implements OnModuleInit {
     return h;
   }
   async settlements(user: SessionUser) {
+    if (user.role === "driver") return [];
     return (await this.repo.listSettlements(ctxOf(user)))
-      .filter((s) => user.role !== "merchant" || s.merchantId === user.merchantId);
+      .filter((s) => user.role === "platform_admin"
+        || (user.role === "merchant" ? s.merchantId === user.merchantId : s.tenantId === user.tenantId));
   }
   async createSettlement(user: SessionUser, merchantId: string, currency: Currency) {
     requireRole(user, ["accountant", "company_owner"]);
@@ -688,6 +915,7 @@ export class DeliveryService implements OnModuleInit {
   async inviteStaff(
     user: SessionUser, name: string, email: string, role: Role,
     password: string, tenantId?: string, merchantId?: string,
+    profile: { phone?: string; zone?: string; vehicle?: string; plate?: string } = {},
   ) {
     requireRole(user, ["company_owner", "platform_admin"]);
     if (role === "platform_admin" && user.role !== "platform_admin")
