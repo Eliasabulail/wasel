@@ -6,6 +6,7 @@ import { api, post } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { CheckIcon, PhoneIcon } from "@/components/icons";
+import { RibbonWIcon } from "@/components/Logo";
 
 interface Track {
   trackingNumber: string; merchantName: string; companyName: string; status: string; city: string;
@@ -40,7 +41,7 @@ export default function TrackPage({ params }: { params: Promise<{ token: string 
     <main className="mx-auto max-w-md px-3 py-4">
       <div className="mb-3 flex items-center justify-between">
         <p className="flex items-center gap-2">
-          <span aria-hidden className="grid h-10 w-10 place-items-center rounded-2xl bg-navy text-base font-black text-lime2">و</span>
+          <RibbonWIcon className="h-10 w-10" />
           <span className="leading-tight">
             <span className="block font-black tracking-tight">Wasel <span className="text-coral">واصل</span></span>
             {d && <span className="block text-xs text-navy/50">{d.companyName} · {d.city}</span>}

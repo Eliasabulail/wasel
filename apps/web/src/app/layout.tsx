@@ -9,6 +9,10 @@ const notoArabic = Noto_Sans_Arabic({ subsets: ["arabic"], variable: "--font-ara
 export const metadata: Metadata = {
   title: "Wasel واصل — Delivery Tracking",
   description: "Dispatch, driver stops, COD cash and recipient tracking for last-mile delivery in Palestine.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }, { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+  },
 };
 export const viewport: Viewport = { themeColor: "#141433", width: "device-width", initialScale: 1 };
 

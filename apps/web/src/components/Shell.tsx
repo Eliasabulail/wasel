@@ -8,6 +8,7 @@ import { post } from "@/lib/api";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { BoardIcon, CashIcon, LockIcon, MoreIcon, TruckIcon, UserIcon } from "@/components/icons";
+import { RibbonWIcon } from "@/components/Logo";
 
 export function useAuth() {
   const { token, user } = useUi();
@@ -70,7 +71,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="mx-auto max-w-5xl px-3 pb-28 pt-3 sm:px-5">
       <header className="no-print mb-3 flex items-center justify-between gap-2">
         <Link href="/" className="flex items-center gap-2">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-navy text-lg font-black text-lime2">و</span>
+          <RibbonWIcon className="h-11 w-11" />
           <span className="leading-tight">
             <span className="block text-lg font-black tracking-tight">Wasel <span className="text-coral">واصل</span></span>
             <span className="block text-xs text-navy/50">{user ? `${user.name} · ${user.role.replaceAll("_", " ")}` : "Delivery tracking"}</span>

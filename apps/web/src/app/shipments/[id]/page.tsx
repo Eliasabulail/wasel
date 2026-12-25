@@ -8,6 +8,7 @@ import { api, post } from "@/lib/api";
 import { STATUS_LABEL, t } from "@/lib/i18n";
 import { useUi } from "@/stores/ui";
 import { Shell, StatusPill } from "@/components/Shell";
+import { RibbonWIcon } from "@/components/Logo";
 
 type Detail = Shipment & { proofCode?: string; events: ShipmentEvent[] };
 
@@ -86,7 +87,7 @@ export default function ShipmentPage({ params }: { params: Promise<{ id: string 
           </section>
 
           <section className="card h-fit !border-2 !border-navy text-center" id="label">
-            <p className="font-black tracking-tight">Wasel <span className="text-coral">واصل</span> · {s.merchantName}</p>
+            <p className="flex items-center gap-2 font-black tracking-tight"><RibbonWIcon className="h-7 w-7" />Wasel <span className="text-coral">واصل</span> · {s.merchantName}</p>
             <p className="mt-1 text-3xl font-black tracking-wide">{s.trackingNumber}</p>
             {qr && /* eslint-disable-next-line @next/next/no-img-element */ <img src={qr} alt={`QR ${s.trackingNumber}`} className="mx-auto my-3 h-44 w-44" />}
             <p className="font-bold">{s.recipientName}</p>
